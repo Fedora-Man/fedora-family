@@ -17,8 +17,20 @@ Requirements: Android 8.0 or newer on every device. The home hub runs anywhere D
 **New here? See the [walkthrough with pictures](family/docs/walkthrough.md).** No Wi-Fi? See
 [Connecting over Bluetooth](family/docs/bluetooth.md).
 
+## Download
+
+Get the apps from the [latest release](https://github.com/Fedora-Man/fedora-family/releases/latest):
+
+- `FedoraFamily-<version>-parents-release.apk` for both parents' phones
+- `FedoraFamily-<version>-kids-release.apk` for each kid's device
+- `FamilyHub-<version>-docker.zip` for the optional [home hub](#the-home-hub)
+
+Android asks to allow installing apps from your browser or file manager the first time. To build them yourself, see
+[Building](#building).
+
 ## Contents
 
+- [Download](#download)
 - [Setting up](#setting-up)
 - [What you can do](#what-you-can-do)
 - [What the kid sees](#what-the-kid-sees)
@@ -153,7 +165,8 @@ To build it:
 family/server/dist.sh        # builds it into family/server/build/dist
 ```
 
-Copy `family/server/build/dist` to the always-on computer (on ZimaOS, for example, into
+Or download `FamilyHub-<version>-docker.zip` from the releases and unzip it. Copy that folder to the always-on
+computer (on ZimaOS, for example, into
 `/DATA/AppData/fedora-family-hub` over the Files share) and in that folder run `sudo docker compose up -d --build`.
 It uses the host's network, so devices find it like a parent's phone, on port 47615; port 47616 is a status page
 showing the code to pair with. Set `TZ` in `compose.yml` to your time zone, and `HUB_ADDRESS` if the computer has
