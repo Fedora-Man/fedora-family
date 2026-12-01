@@ -10,7 +10,7 @@ It is two apps built from one code base, and an optional home hub:
 | --- | --- | --- |
 | **Family Parents** | Both parents | The first parent taps **Start a new family** and becomes its admin; the other parent taps **Join with an invite code**. Both can approve kids' devices, set the rules, give time, lock and answer requests, each without the other's phone. Only the admin invites or removes the other parent and removes kids. |
 | **Family Kids** | Each kid's tablet or phone | Applies the rules on its own: opening hours, daily screen time, breaks, allowed apps and the lock. It also has a kid-friendly home screen. |
-| **Home hub** (optional) | A container on an always-on computer at home, such as a NAS or a Proxmox server | Keeps a copy of the family so the kids' devices stay in reach while the parents' phones are out or asleep. |
+| **Home hub** (optional) | A container on an always-on computer at home | Keeps a copy of the family so the kids' devices stay in reach while the parents' phones are out or asleep. |
 
 Requirements: Android 8.0 or newer on every device. The home hub runs anywhere Docker does.
 
