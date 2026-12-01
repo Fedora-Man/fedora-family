@@ -1,224 +1,337 @@
 # Fedora Family
 
-Parental controls for Android phones, tablets and TVs that work inside your home, with no account and no server.
-It is two apps built from this one module, and an optional home hub for a NAS:
+Parental controls for Android phones, tablets and TVs that work inside your home: no account, no cloud, no
+subscription. The family's settings live on the parents' phones (and, if you want, on a small home hub), and
+everything between the devices travels over your own Wi-Fi, encrypted.
 
-| App | Who installs it | What it does |
+It is two apps built from one code base, and an optional home hub:
+
+| | Who installs it | What it does |
 | --- | --- | --- |
-| **Family Parents** | Both parents | The first parent taps **Start a new family** and becomes its admin; the other parent (one at most) taps **Join with an invite code**. Both get the same controls, including approving kids' devices, without needing the other's phone. Only the admin invites or removes the other parent and removes kids |
-| **Family Kids** | Each kid's device | Applies the rules: locks, opens, blocks apps, counts time, installs and uninstalls apps |
-| **Home hub** (optional) | A container on an always-on computer at home, such as a ZimaOS NAS | Keeps a copy of the family and is where every device connects first, so kids' devices stay in reach while the parents are out |
+| **Family Parents** | Both parents | The first parent taps **Start a new family** and becomes its admin; the other parent taps **Join with an invite code**. Both can approve kids' devices, set the rules, give time, lock and answer requests, each without the other's phone. Only the admin invites or removes the other parent and removes kids. |
+| **Family Kids** | Each kid's tablet or phone | Applies the rules on its own: opening hours, daily screen time, breaks, allowed apps and the lock. It also has a kid-friendly home screen. |
+| **Home hub** (optional) | A container on an always-on computer at home, such as a NAS | Keeps a copy of the family so the kids' devices stay in reach while the parents' phones are out or asleep. |
 
-## How the devices talk
+Requirements: Android 8.0 or newer on every device. The home hub runs anywhere Docker does.
 
-With a home hub, it is the default hub: kids' devices and both parents' devices connect to it, and a change made on
-either parent's device reaches the kids and the other parent through it. A kid's device gets the home hub's addresses
-with its rules and tries them first; while it is connected to a parent's device instead, it checks every minute and
-moves back as soon as the home hub answers. The parents' devices are hubs themselves only while the home hub is out
-of reach, exactly as without one.
+**New here? See the [walkthrough with pictures](docs/walkthrough.md).**
 
-Without a home hub, both parents' devices are hubs. Each keeps a full copy of the family's settings, and kids' devices connect to
-whichever of the two they can reach. So either parent can lock, unlock, give time, allow apps and answer requests
-without the other parent's device. The two parents' devices share their changes whenever they reach each other.
-If both changed the same thing while apart, the later change wins; nothing else is lost.
+## Contents
 
-Devices find each other by themselves on the same Wi-Fi, and fall back to Bluetooth when they aren't on the
-network. For Bluetooth, pair the devices in the system Bluetooth settings once. If a device can't find a hub on
-Wi-Fi, type the hub address shown at the top of Family Parents ("Can't find it? Type the hub's
-address").
-
-A kid's device keeps a copy of its rules and applies them by itself, so the schedule, limits and blocked apps keep
-working when neither parent's device is around. Changes made while a kid's device is out of reach arrive when it
-next connects to either parent's device.
-
-Everything sent between devices is encrypted. When a device joins, it and the hub end up sharing a secret, and from
-then on each side proves it has that secret on every connection. A copy of the app on some other device can't take
-control of a joined device or release it. When the admin removes the other parent, each kid's device gets a new
-secret the next time it connects to the admin's device, and the removed parent's device can't reach it after that.
+- [Setting up](#setting-up)
+- [What you can do](#what-you-can-do)
+- [What the kid sees](#what-the-kid-sees)
+- [How the devices talk](#how-the-devices-talk)
+- [The home hub](#the-home-hub)
+- [Device owner: the strongest protection](#device-owner-the-strongest-protection)
+- [Removing a device](#removing-a-device)
+- [FAQ](#faq)
+- [Building](#building)
+- [Code](#code)
+- [Limits and what isn't tested](#limits-and-what-isnt-tested)
 
 ## Setting up
 
-1. **Admin.** Install Family Parents, open it, tap **Start a new family**, and give the family and yourself a name.
-   - **Home hub (recommended).** Start it on the NAS (below). Open `http://<nas address>:47616`, which shows a code.
-     In Family Parents tap **Add a home hub** and type the NAS's address and the code. It gets the family from your
-     device, and from then on your devices meet there.
-2. **Kids.** Install Family Kids on the kid's device, allow what it asks for (see below), type the kid's name and
-   tap **Ask to join**. Family Parents shows the request with a six-digit code. Approve it from
-   either if the kid's device shows the same code.
-3. **The other parent.** On the admin's phone tap **Invite the other parent**. The other parent installs Family Parents,
-   taps **Join with an invite code** and types the code within 15 minutes. It joins at the home hub, so the admin's device doesn't need to be
-   around (without a home hub it joins at the admin's device). Their device gets the whole family and runs its own
-   hub from then on.
+1. **Start the family.** Install Family Parents on your phone, open it, tap **Start a new family**, and give the
+   family and yourself a name. Your phone is now the family's admin.
+2. **Add each kid's device.** Install Family Kids on it and open it. Allow what it lists (see
+   [Setting up a kid's device](#setting-up-a-kids-device)), type the kid's name and tap **Ask to join**. Family
+   Parents shows the request with a six-digit code: tap **Approve** if the kid's device shows the same code.
+3. **Invite the other parent.** In Family Parents open **Parents and home hub** and tap **Invite the other parent**.
+   The other parent installs Family Parents, taps **Join with an invite code** and types the code within 15 minutes.
+   Their phone gets a full copy of the family from then on.
+4. **Allow some apps.** Every app on a kid's device starts out blocked. Open the kid, then **Apps**, and allow what
+   they may use, or use **Apps for all kids** for every kid at once.
+5. **Optional: add a home hub** (see [The home hub](#the-home-hub)), and make the kids' devices
+   [device owner](#device-owner-the-strongest-protection) for the strongest protection.
 
-### The home hub on ZimaOS
+### Setting up a kid's device
 
-The home hub is the same hub as in the parents' apps, built as a plain Java program in a container
-(`family/server`). On the computer:
+Family Kids lists what it needs, each with a button that opens the right Android screen:
+
+| Permission | Why |
+| --- | --- |
+| **Usage access** | Counts screen time and sees which app is open |
+| **Display over other apps** | Puts the lock screen in front of apps that aren't allowed |
+| **Protect from removal** | Device admin: the app can't be uninstalled, and the screen switches off when the device locks |
+| **Install apps** | Lets a parent send apps to the device |
+| **Watch apps (accessibility)** | Learns at once which app opened, closes split screen, and keeps battery savers from freezing the app. Reads nothing on the screen. |
+| **Keep running** | Stays in touch with the family while the screen is off |
+| **Family home screen** (recommended) | A home screen that shows only the apps the kid may use |
+
+If Android says **"App was denied access"** or **"Restricted setting"** when you turn on accessibility, see
+[the FAQ](#android-says-app-was-denied-access-when-i-turn-on-accessibility).
+
+## What you can do
+
+**On the home screen of Family Parents**
+
+- **Requests** come first: a kid asking for more time (with a reason: homework, finishing a game, watching with the
+  family), asking for a blocked app, saying they did a task, or having installed an app. Each has a one-tap answer.
+- **Kids**: each kid with their picture, today's time, **+15 min**, **+30 min** and **Lock now**. A message with
+  **Undo** confirms each tap; bonus time goes out only after the 5 seconds to undo it have passed.
+- **Rules for all kids**: apps, time and tasks that apply to every kid unless a kid has their own.
+- **Family**: the parents, the home hub, and the family's name.
+- A chip under the family's name shows the connection at a glance; tap it for the details, such as the address to
+  type into a device that can't find the family.
+
+**For one kid** (tap their name)
+
+| Tab | What's there |
+| --- | --- |
+| **Today** | Time used, bonus time (+15 min, +30 min, +1 h), **Lock the device now**, most-used apps and the activity log |
+| **Time** | Opening hours and daily screen time for each day of the week, **Learn first**, and **Breaks**; a kid's own settings win over the ones for all kids |
+| **Apps** | Allow or block each app, with filters (All, Allowed, Blocked, Asked for), a daily limit per app, its shelf on the kid's home screen, and **Allow all Learn apps** |
+| **Install** | Send an app from Google Play (or an APK) to the kid's device, and see what is waiting there |
+| **Settings** | Staying connected, the kid's home screen style and language, rename, and remove from the family |
+
+**The rules in detail**
+
+- **Opening hours and screen time.** The device opens at the start time and locks at the end time or when the day's
+  time is used up, whichever comes first. A day can have no limit, or no screen time at all.
+- **Weekend.** Pick the family's weekend under **Time for all kids**: Friday and Saturday, Saturday and Sunday,
+  Friday only, or Thursday and Friday. The week starts the day after it, and a day's settings can be copied to the
+  other school days or the other weekend days.
+- **Breaks.** After 30, 45, 60 or 90 minutes of screen time, the device locks for a 5 to 20 minute break. Breaks
+  don't use up screen time, a heads-up comes 2 minutes before, and putting the device down for as long as a break
+  counts as one.
+- **Learn first.** Play and Watch apps open only after 15, 30 or 60 minutes in Learn apps that day.
+- **App limits.** An allowed app can have its own daily limit on top of the device's.
+- **Always allowed.** Such an app works even while the device is locked and doesn't use up time, for example the
+  phone app or a reading app.
+- **Bonus time** is for today only. Given after closing time, it opens the device for that long from now.
+- **Tasks to earn time.** Set tasks for all kids, such as "Tidy my room" for 20 minutes. A kid taps **I did it!**,
+  you say yes or not yet, and a yes gives the minutes.
+- **Staying connected.** A device out of touch with the family would never get your lock, so a kid's device that
+  can't reach the family for 10 minutes (or 1, 5, 15 or 30, under the kid's **Settings**) locks itself, and opens
+  again once it's back in touch. For a trip, allow it **Offline for 2 h** or **Always allow**.
+- **Split screen and pop-up windows** are switched off on kids' devices, since they would let one app hide beside
+  another. Picture-in-picture video still works.
+
+## What the kid sees
+
+- **Their picture**: a buddy (an animal and a color) or a photo from the device, picked by the kid on the Family home
+  screen. The parents see it too.
+- **A greeting and the time left today**, with a heads-up 10 and 2 minutes before the time runs out (5 and 1 for an
+  app with its own limit) and 2 minutes before a break.
+- **Big tiles** for the apps they may use, on shelves (Play, Learn, Watch, Create); apps whose time is used up
+  sleep under **Done for today**.
+- **A friendly lock screen** that says why (bedtime, time used up, a break, a parent's lock, out of touch) and when
+  it opens again, with buttons to ask for more time and tasks to earn it.
+- **"isn't allowed yet"** with **Ask a parent** when they open a blocked app; the request reaches your phone at once.
+- **Big kid** (words and times) or **Little kid** (big pictures, hardly any words), in English or Arabic.
+
+## How the devices talk
+
+Devices find each other on the same Wi-Fi by themselves (mDNS), and fall back to Bluetooth when they aren't on a
+network (pair the devices in Android's Bluetooth settings once). If a device can't find the family, type the address
+shown when you tap the connection chip in Family Parents.
+
+Without a home hub, both parents' phones are hubs. Each keeps a full copy of the family, kids' devices connect to
+whichever they can reach, and the two phones share their changes whenever they reach each other. If both parents
+changed the same thing while apart, the later change wins; nothing else is lost.
+
+With a home hub, every device connects to it first, so the kids' devices stay in reach while the parents are out.
+The parents' phones take over while it is off.
+
+A kid's device keeps its own copy of its rules and applies them by itself, so the schedule, limits and blocked apps
+keep working when no parent's phone is around. Changes arrive when it next connects.
+
+Everything between devices is encrypted. When a device joins, it and the family end up sharing a secret, and every
+connection after that proves both sides have it, so a copy of the app on another device can't take control of a
+joined device or release it. Removing the other parent gives every kid's device a new secret, so the removed phone
+can't reach them any more.
+
+## The home hub
+
+The home hub is the same hub as in the parents' app, built as a plain Java program in a container (`family/server`).
+To build it:
 
 ```sh
 family/server/dist.sh        # builds it into family/server/build/dist
 ```
 
-Copy `family/server/build/dist` to the NAS, for example into `/DATA/AppData/fedora-family-hub` over the ZimaOS Files
-share, and in that folder run `sudo docker compose up -d --build`. It uses the host's network, so the kids' devices
-find it over mDNS like a parent's phone, on port 47615; port 47616 is its status page. Its `data/` folder keeps the
-family; copying a newer build over the folder leaves it alone. Set `TZ` in `compose.yml` to your time zone, and
-`HUB_ADDRESS` if the NAS has several addresses.
+Copy `family/server/build/dist` to the always-on computer (on ZimaOS, for example, into
+`/DATA/AppData/fedora-family-hub` over the Files share) and in that folder run `sudo docker compose up -d --build`.
+It uses the host's network, so devices find it like a parent's phone, on port 47615; port 47616 is a status page
+showing the code to pair with. Set `TZ` in `compose.yml` to your time zone, and `HUB_ADDRESS` if the computer has
+several addresses. Its `data/` folder keeps the family; copying a newer build over the folder leaves it alone.
 
-To reach it from a parent's phone away from home, put its Tailscale address under **Home hub → Addresses** after the
-LAN one. **Remove the home hub** in Family Parents makes it forget the family and show a new code; each kid's device
-gets a new secret, since it knew them all. The home hub and the admin's device share a secret that is never in the
-family, so a removed parent's device can't pass itself off as the admin's there.
+Then in Family Parents open **Parents and home hub**, tap **Add a home hub**, and type the computer's address and
+the code from the status page. To reach it from a parent's phone away from home, add its Tailscale (or other VPN)
+address under **Addresses** after the home one. **Remove the home hub** makes it forget the family.
 
-Every app is blocked until you allow it, the phone app too. A blocked phone app still shows an incoming call so it
-can be answered, but the kid can't make calls with it. To let a kid call any time, set it to "Always allowed".
-Allow apps for one kid
-under their **Apps** tab, or for every kid under **Apps for all kids**. Apps installed later start out blocked too.
+## Device owner: the strongest protection
 
-### Setting up a kid's device
+Android reserves some powers for a *device owner* app. As device owner, Family Kids:
 
-Install the Family Kids APK on the device and open it. It lists four things to allow, each with a button that
-opens the right Android screen:
+- switches blocked apps off at system level, so they can't open anywhere, also not in split screen
+- pins the lock screen, so nothing can be opened over or beside it
+- can't be force-stopped or uninstalled, and closes safe mode, factory reset, extra users and changing the clock
+- greys out airplane mode and the Wi-Fi switch while the device must stay connected
+- installs and uninstalls apps you send without a tap on the device
+- sets the Family home screen for good
 
-1. **Usage access**, to count screen time and know which app is open
-2. **Display over other apps**, to put the lock screen in front of apps that aren't allowed
-3. **Protect from removal**, so the app can't be uninstalled, and the screen switches off when the device locks
-4. **Install apps**, so a parent can send apps to the device
-   - **Watch apps (accessibility)** and **Keep running**: the accessibility service tells Family Kids at once which app
-     opened, and keeps phone makers' battery savers from freezing it. Honor tablets freeze apps with their own
-     "PowerGenie" even when Android's battery setting allows them; while frozen, the rules stop and the device shows
-     as out of reach. Turn it on under Accessibility → Installed (or Downloaded) apps → Family Kids, or over adb:
-     `adb shell settings put secure enabled_accessibility_services dev.darkv.fedorafamily.kids/dev.darkv.fedorafamily.kid.WatchService`
-5. **Family home screen** (recommended), a kid-friendly home screen. The kid picks a buddy and a color, and is
-   greeted by name, with a sun ring showing the time left today. Only apps open to the kid are shown, on big
-   tiles sorted into **Play**, **Learn**, **Watch** and **Create**; apps whose own time is used up sleep under
-   **Done for today**. When the device is locked it says why and when it opens again. It can also be switched
-   on later from the kid's app.
+Android only lets an app become device owner from a computer, on a device with **no accounts** on it. That doesn't
+need a factory reset:
 
-If Android says a setting is restricted, which it does for apps installed from a file, tap **Open the app's info
-page**, then the three dots at the top, then **Allow restricted settings**, and try again.
+1. On the device, remove every account under **Settings → Accounts**: Google, the maker's (Samsung, Honor…), and
+   any game's. Signing out of a Samsung account may ask for its password; game accounts usually only go away by
+   uninstalling the game.
+2. Turn on **Developer options → Wireless debugging** (or USB debugging) and connect from a computer with `adb`.
+3. Run `family/tools/setup-kid.sh [adb serial]`, or by hand:
+   `adb shell dpm set-device-owner dev.darkv.fedorafamily.kids/dev.darkv.fedorafamily.kid.AdminReceiver`
+4. Sign back in to the accounts, and reinstall anything you removed.
 
-Then type the kid's name and tap **Ask to join**. Nothing is enforced until the admin or a parent approves.
+Without device owner everything else works the same, but blocked apps are covered by the lock screen rather than
+switched off, and Android asks on the device before each install and uninstall.
 
-What the kid sees: their buddy (whose face shows the mood: sleepy at bedtime, excited about a yes), time left and
-when the day's hours end, a heads-up 10 and 2 minutes before the time runs out (5 and 1 for an app with its own
-limit), minutes left on each app tile that has its own limit, a streak of days in a row that ended before the time
-ran out, and a lock screen that says why and counts down to when it opens again. An app that can't be opened says
-why: not allowed yet (with **Ask a parent**), done for today, waiting for learning, or waiting for a parent's
-decision. The setup checklist and connection details are folded away under **For grown-ups**.
+## Removing a device
 
-When a parent installs or uninstalls an app from their device, Android shows a confirm prompt on the kid's device
-that someone has to tap. A kid can't open that install or uninstall screen on their own.
+On the admin's phone, open the kid, then **Settings → Remove from the family**. The device is released the next time
+it connects. The remove dialog also shows a **release code**: typed into Family Kids under **Leave family**, it frees
+the device without any hub, for example when the parents' phones are gone. Note it somewhere when you set a device
+up. After release, Family Kids offers to stop being device owner, which it must do before it can be uninstalled.
 
-Settings is an app like any other: block it under the kid's **Apps** tab to keep the kid out of it. A parent who
-needs it on the kid's device can allow it from their own device for a moment.
+## FAQ
 
-Without device owner, Android always asks on the device before an app is uninstalled, and no ordinary app can
-skip that. As device owner (below) uninstalls happen without asking.
+### Does it need an account, the internet or a subscription?
 
-### Optional: device owner
+No. There is no account and no server: the family lives on your own devices, and they talk over your own Wi-Fi or
+Bluetooth. Nothing is sent anywhere else.
 
-Android reserves a few things for a *device owner* app: installing and uninstalling without the confirm prompt,
-blocking apps at system level so their icons grey out on any home screen, setting the family home screen, a lock screen that is pinned by the system, and closing
-safe mode, factory reset, extra users, clock changes, airplane mode and switching Wi-Fi off. Android only lets a device owner be set from a computer,
-on a device with no accounts on it. If you want that, run `family/tools/setup-kid.sh [adb serial]` on a freshly
-reset device before signing in to Google. Everything else works the same without it.
+### Do the rules still work when the tablet leaves the house?
 
-## What you can do
+Yes. A kid's device keeps its rules and applies them by itself: hours, screen time, breaks and blocked apps all keep
+working. What needs a connection is your changes reaching it. Because a lock you send would otherwise never arrive, a
+device that can't reach the family locks itself after 10 minutes (you can change that, or allow it offline for a
+trip, under the kid's **Settings**). With a home hub and a VPN such as Tailscale, you can reach it from anywhere.
 
-- **Apps**: allow or block each app for one kid or for all kids. The lists show each app's icon, as the kid's
-  device sends it, and blocked apps are greyed out. A kid's own rule wins over the rule for all
-  kids. "Always allowed" apps also work while the device is locked and don't use up time.
-- **Time**: for each weekday, the hours the device is open and how much screen time there is, for all kids
-  (**Time for all kids**) or for one kid (their **Time** tab; a kid's own hours win, and **Use the time for all
-  kids** goes back). The week is shown
-  Sunday first, and a day's settings can be copied to the working days (Sunday to Thursday) or the weekend
-  (Friday and Saturday). The device opens at
-  the start time and locks at the end time or when the time is used up, whichever comes first. Apps can have
-  their own daily limit as well.
-- **Bonus time**: +15, +30 or +60 minutes for today, for the device or for one app. A kid can ask for more time
-  from the lock screen, and you answer from the home screen. Bonus given after closing time opens the device for
-  that long from now.
-- **Lock now**: locks the device until you unlock it.
-- **Tasks to earn time**: on the home screen, under **Tasks to earn time**, set tasks for all kids, such as "Tidy my
-  room" for 20 minutes. A kid taps **I did it!** (each task once a day), you get a notification and say **Yes** or
-  **Not yet**, and a yes gives the minutes for today.
-- **Asking**: a kid asks for more time with a reason (homework, finishing a game, watching with the family), or asks
-  for a blocked app from its lock screen. You answer from the home screen (**Asking for more time**, **Asking for an
-  app**), and the kid's device shows the answer at once.
-- **The kid's screen** (kid › Today › *name*'s screen): **Big kid** (words and times) or **Little kid** (big pictures,
-  hardly any words); English or Arabic, laid out right to left; and **Learn first**: Play and Watch apps open only
-  after 15, 30 or 60 minutes in Learn apps that day.
-- **Staying connected**: a device out of touch with the family would never get your lock, so a kid's device that
-  hasn't reached any family hub for a while locks itself, and opens again once it is back in touch. Any cause counts:
-  airplane mode, Wi-Fi off or forgotten, or being away from home. The time is 10 minutes unless you pick 1, 5, 15 or
-  30 on the kid's **Today** tab, and it runs whether the screen is on or off; a device that wakes up gets half a
-  minute to reconnect first. The kid's log shows
-  each time it happened. For a trip, allow it **Offline for 2 h**, or **Always allow**. As device owner, the airplane
-  mode switch (Android 9+) and the Wi-Fi switch (Android 13+) are also greyed out while it must stay connected, and
-  Wi-Fi is switched back on if it was off. If the home hub and both parents' devices are all off, the kids' devices
-  lock too.
-- **Getting new apps**: there is no asking from the kid's device. Allow Google Play when an app is needed; anything
-  the kid installs stays blocked until you allow it.
-- **Home screen shelves**: in an app's settings in Family Parents, **On the kids' home screen** picks
-  Play, Learn, Watch or Create. Until you pick, the kid's device guesses from the app's own category.
-- **Apps a kid installs**: if a kid installs an app by themselves, for example from Google Play when you allow
-  it, the app stays blocked and you get a request to allow it, keep it blocked or uninstall it.
-- **Install**: paste an app's Google Play link (in Google Play: Share, then copy the link), and the kid's device
-  opens that app's Play page for someone to tap Install. Or pick an APK on your device, or give a link the kid's
-  device downloads from. **Uninstall** is under
-  the app in the kid's Apps tab. Without device owner, someone confirms each one on the kid's device.
+### Android says "App was denied access" when I turn on accessibility
 
-## Leaving
+Android blocks some settings for apps installed from a file instead of a store. On the kid's device open
+**Settings → Apps → Family Kids**, tap **⋮** at the top and **Allow restricted settings**, then turn on
+**Settings → Accessibility → Installed apps → Family Kids** again.
 
-Remove a kid's device in Family Parents on the admin's phone (kid > Today > Remove from family). It is released the next time it
-connects. If the admin's device is lost, the other parent's device keeps controlling the kids. The remove dialog
-also shows a release code for that kid. Note it somewhere
-when you set the device up. Typed into Family Kids under **Leave family**, it releases the device without the hub.
-After release, Family Kids offers to stop being device owner, which it must do before it can be uninstalled.
+Some Samsung tablets don't show that **⋮** menu. Then unlock it from a computer with `adb`:
 
-## Build and test
+```sh
+adb shell appops set dev.darkv.fedorafamily.kids ACCESS_RESTRICTED_SETTINGS allow
+```
+
+### The kid's device keeps showing "out of reach", or the rules stop for a while
+
+The phone maker's battery saver is freezing Family Kids. Turn on **Watch apps (accessibility)** and **Keep running**
+in Family Kids; the accessibility service keeps it awake. Honor and Huawei devices are the strictest about this.
+
+### Can my kids get around it?
+
+Family Kids closes the common ways round it: it can't be uninstalled while it is device admin, split screen and
+pop-up windows are closed, a device out of touch locks itself, and apps a kid installs stay blocked until you allow
+them. Block **Settings** under the kid's **Apps** so they can't switch permissions off; you can allow it for a moment
+when you need it. Device owner closes the rest: force-stopping the app, safe mode, factory reset, changing the clock
+and airplane mode. If your kids are determined, set it up as
+[device owner](#device-owner-the-strongest-protection).
+
+### Why is every app blocked at first?
+
+So that nothing new slips through: an app the kid installs later is blocked too, until you decide. Allow apps under
+the kid's **Apps** tab, or for every kid under **Apps for all kids**. **Allow all Learn apps** allows the educational
+ones in one go.
+
+### Can my kid make and answer calls while the device is locked?
+
+A blocked phone app still shows incoming calls so they can be answered, but the kid can't make calls with it. To let
+a kid call any time, set the phone app to **Always allowed**.
+
+### How do I install an app on my kid's device from my phone?
+
+Open the kid, then **Install**. Tap **Open Google Play**, find the app, tap **Share** and **Copy link**, come back and
+tap **Paste**, then **Install on …'s device**. Google Play opens on the kid's device at that app, and someone taps
+Install there; as device owner, an APK installs without that tap. You can also send an APK file or link under
+**Other ways**.
+
+### How do breaks work?
+
+Under **Time** (for one kid, or for all kids), pick how often (every 30, 45, 60 or 90 minutes of screen time) and how
+long (5 to 20 minutes). Two minutes before, the kid gets a heads-up; then the device locks for the break and opens by
+itself after it. Breaks don't use up screen time, and a pause away from the device as long as a break counts as one.
+
+### Our weekend isn't Friday and Saturday
+
+Pick yours under **Time for all kids → Weekend**: Friday and Saturday, Saturday and Sunday, Friday only, or Thursday
+and Friday.
+
+### What if a parent's phone is lost or replaced?
+
+The other parent's phone has a full copy of the family and keeps controlling the kids. A home hub also keeps a copy.
+If the admin's phone is lost for good, the other parent can still do everything except invite a new parent or remove
+kids. The release codes free the kids' devices without any phone.
+
+### Does the other parent need a different app?
+
+No. Both install Family Parents: the first to start the family is the admin, the other joins with an invite code.
+(Before version 0.10 there were two apps; see [Upgrading from 0.9](#upgrading-from-09).)
+
+### Does it work on Android TV?
+
+The apps include TV support (Family Kids shows on a TV's home screen), but it hasn't been tested on a TV yet.
+
+### Where do the kids' photos go?
+
+Only to the family's own devices: the photo is made small on the kid's device and sent, encrypted, to the parents'
+phones and the home hub.
+
+## Building
+
+You need a JDK (21 or newer) and the Android SDK, with `JAVA_HOME` and `ANDROID_HOME` set.
 
 ```sh
 . tools/env.sh
-./gradlew :family:testParentsDebugUnitTest # rules, bonus time, permissions, the encrypted handshake, three copies agreeing
-./gradlew :familyhub:test                  # the home hub with an admin, a parent and a kid's device over real sockets
-./gradlew :family:assembleRelease          # family/build/outputs/apk/{parents,kids}/release/
+./gradlew :family:testParentsDebugUnitTest   # rules, breaks, bonus time, the encrypted handshake, copies agreeing
+./gradlew :familyhub:test                    # the home hub with a parent and a kid's device over real sockets
+./gradlew :family:assembleRelease            # family/build/outputs/apk/{parents,kids}/release/
 ```
 
-`family/tools/emulators.sh` starts three emulators (admin, kid, other parent) and installs the apps. All three
-apps can also be installed on one emulator, where they find each other like separate devices would.
+Release builds are signed with your local debug key, which is fine for your own devices. To share APKs, sign them
+with your own key.
+
+`family/tools/emulators.sh` starts three emulators (admin, kid, other parent) and installs the apps.
 `family/tools/ui.sh` taps and types by the text on screen, for driving them from a terminal.
 
 ## Code
 
-- `src/main`: shared by all three. `model/` is the family, the rules and the pure functions that decide whether
-  a device or an app is locked. `net/` is the protocol, encryption, discovery and the client's connection
-- `src/main/.../model/Sync.kt`: the change log both parents' devices keep, and how two copies are brought together
-- `src/manager`: the management screens and the hub, shared by Admin and Parent
-- `src/admin`: starting the family
-- `src/parent`: joining with an invite
-- `src/hub`: the hub itself, plain Kotlin, shared by the parents' apps and the home hub
-- `src/kids`: the engine that enforces the rules every second, device-owner controls, the lock screen
-- `server`: the home hub: the hub as a JVM program, mDNS with jmDNS, its status page, the container files
+- `src/main`: shared by both apps. `model/` is the family, the rules and the pure functions that decide whether a
+  device or an app is locked; `model/Sync.kt` is the change log both parents' phones keep and how two copies are
+  brought together. `net/` is the protocol, encryption, discovery and the client's connection.
+- `src/hub`: the hub itself, plain Kotlin, shared by the parents' app and the home hub.
+- `src/manager`: the parents' screens and the phone's hub.
+- `src/parents`: Family Parents' first screen: start a family or join one.
+- `src/kids`: Family Kids: the engine that applies the rules every second, the device-owner controls, the lock
+  screen and the home screen.
+- `server`: the home hub: the hub as a JVM program, mDNS with jmDNS, its status page and the container files.
 
-## Not tested, and limits
+## Limits and what isn't tested
 
-- The home hub was run in Docker on a Linux computer with the admin's and a kid's emulator: pairing, a kid joining
-  through it, Lock now, the hub going away and coming back. **It has not been run on the ZimaOS NAS itself yet.**
-  Parents' devices falling back to each other was tested with the hub code on the JVM, not on two phones.
-- Tested on one Android 16 phone emulator, over the local network, both set up on the device and as device owner. **Bluetooth and Android TV are written but have
-  not been run**, because the emulator has no Bluetooth.
-- The family's settings live on the two parents' devices. With only the admin, there is no backup of them yet.
-- Only the admin can invite. If the admin's device is lost for good, the other parent keeps full control of the
-  kids but can't invite a new parent or remove kids.
-- No app can make Google Play install silently, so a Play install needs a tap on the kid's device. Google Play is
-  usable on that device for up to 10 minutes while such a request waits. **The Play path has not been run**: the
-  test emulators have no Google Play.
+- Tested with Android 16 emulators, and with a Samsung Galaxy Tab A9+ (Android 15, now set up as device owner) and
+  an Honor tablet (Android 16) as kids' devices. **Bluetooth and Android TV are written but haven't been run.**
+- The home hub was run in Docker on a Linux computer with emulators: pairing, a kid joining through it, Lock now, the
+  hub going away and coming back.
+- Google Play can't install silently, so a Play install needs a tap on the kid's device. Google Play is usable there
+  for up to 10 minutes while such a request waits.
 - Opening hours can't run past midnight.
+- Only the admin can invite. If the admin's phone is lost for good, the other parent can't invite a new parent or
+  remove kids.
+- Family Parents is in English; Family Kids is in English and Arabic.
 
 ## Upgrading from 0.9
 
 Until 0.10 there were separate Family Admin and Family Parent apps. Family Parents replaces both and keeps Family
 Admin's app id, so on the admin's phone it installs over Family Admin and keeps the family. On the other parent's
 phone, install Family Parents, join again with a new invite code from the admin, and uninstall Family Parent.
+
+The kids' pictures and breaks need the home hub updated to 0.10.1 or newer, if you have one.
+
+## License
+
+GPL-3.0. See [LICENSE](LICENSE).
