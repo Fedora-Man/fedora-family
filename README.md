@@ -14,7 +14,8 @@ It is two apps built from one code base, and an optional home hub:
 
 Requirements: Android 8.0 or newer on every device. The home hub runs anywhere Docker does.
 
-**New here? See the [walkthrough with pictures](family/docs/walkthrough.md).**
+**New here? See the [walkthrough with pictures](family/docs/walkthrough.md).** No Wi-Fi? See
+[Connecting over Bluetooth](family/docs/bluetooth.md).
 
 ## Contents
 
@@ -124,7 +125,8 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
 ## How the devices talk
 
 Devices find each other on the same Wi-Fi by themselves (mDNS), and fall back to Bluetooth when they aren't on a
-network (pair the devices in Android's Bluetooth settings once). If a device can't find the family, type the address
+network: pair a kid's device with a parent's phone once in Android's Bluetooth settings, as in
+[Connecting over Bluetooth](family/docs/bluetooth.md). If a device can't find the family, type the address
 shown when you tap the connection chip in Family Parents.
 
 Without a home hub, both parents' phones are hubs. Each keeps a full copy of the family, kids' devices connect to
@@ -206,6 +208,12 @@ Yes. A kid's device keeps its rules and applies them by itself: hours, screen ti
 working. What needs a connection is your changes reaching it. Because a lock you send would otherwise never arrive, a
 device that can't reach the family locks itself after 10 minutes (you can change that, or allow it offline for a
 trip, under the kid's **Settings**). With a home hub and a VPN such as Tailscale, you can reach it from anywhere.
+
+### Does it work without Wi-Fi?
+
+Yes, over Bluetooth, when a parent's phone is nearby: pair the kid's device with the parent's phone once in Android's
+Bluetooth settings, and it connects that way whenever it can't reach the family on a network. See
+[Connecting over Bluetooth](family/docs/bluetooth.md).
 
 ### Android says "App was denied access" when I turn on accessibility
 
@@ -314,7 +322,8 @@ with your own key.
 ## Limits and what isn't tested
 
 - Tested with Android 16 emulators, and with a Samsung Galaxy Tab A9+ (Android 15, now set up as device owner) and
-  an Honor tablet (Android 16) as kids' devices. **Bluetooth and Android TV are written but haven't been run.**
+  an Honor tablet (Android 16) as kids' devices, over Wi-Fi and over Bluetooth. **Android TV is written but hasn't
+  been run.**
 - The home hub was run in Docker on a Linux computer with emulators: pairing, a kid joining through it, Lock now, the
   hub going away and coming back.
 - Google Play can't install silently, so a Play install needs a tap on the kid's device. Google Play is usable there

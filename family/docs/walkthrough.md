@@ -162,4 +162,7 @@ it, but not a factory reset. See [Device owner](../README.md#device-owner-the-st
 **Removing a tablet.** On the admin's phone, open the kid, then **Settings → Remove from the family**. Note the release
 code it shows: it frees the tablet even if your phone is lost.
 
+**No Wi-Fi?** The tablet can reach a parent's phone over Bluetooth instead: see
+[Connecting over Bluetooth](bluetooth.md).
+
 More questions? See the [FAQ](../README.md#faq).
