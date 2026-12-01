@@ -103,7 +103,9 @@ fun KidPage(c: Controller, f: Family, kid: Kid, note: String, onBack: () -> Unit
     Column(Modifier.fillMaxSize()) {
         val icons by c.icons.collectAsStateWithLifecycle()
         PageHeader(kid.name, deviceName(kid.device), onBack) { KidPicture(kid.name, icons[kidPictureKey(kid.id)], 52) }
-        PrimaryTabRow(tab, containerColor = Color.Transparent) {
+        // Each tab as wide as its name, scrolling sideways when they don't fit, so no name is ever cut short on a
+        // narrow phone or with large text.
+        androidx.compose.material3.PrimaryScrollableTabRow(tab, containerColor = Color.Transparent, edgePadding = 4.dp) {
             listOf("Today", "Time", "Apps", "Install", "Settings").forEachIndexed { i, t ->
                 Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1, softWrap = false) })
             }
