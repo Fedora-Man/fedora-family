@@ -10,7 +10,7 @@ It is two apps built from one code base, and an optional home hub:
 | --- | --- | --- |
 | **Family Parents** | Both parents | The first parent taps **Start a new family** and becomes its admin; the other parent taps **Join with an invite code**. Both can approve kids' devices, set the rules, give time, lock and answer requests, each without the other's phone. Only the admin invites or removes the other parent and removes kids. |
 | **Family Kids** | Each kid's tablet or phone | Applies the rules on its own: opening hours, daily screen time, breaks, allowed apps and the lock. It also has a kid-friendly home screen. |
-| **Home hub** (optional) | A container on an always-on computer at home, such as a NAS | Keeps a copy of the family so the kids' devices stay in reach while the parents' phones are out or asleep. |
+| **Home hub** (optional) | A container on an always-on computer at home, such as a NAS or a Proxmox server | Keeps a copy of the family so the kids' devices stay in reach while the parents' phones are out or asleep. |
 
 Requirements: Android 8.0 or newer on every device. The home hub runs anywhere Docker does.
 
@@ -23,7 +23,7 @@ Get the apps from the [latest release](https://github.com/Fedora-Man/fedora-fami
 
 - `FedoraFamily-<version>-parents-release.apk` for both parents' phones
 - `FedoraFamily-<version>-kids-release.apk` for each kid's device
-- `FamilyHub-<version>-docker.zip` for the optional [home hub](#the-home-hub)
+- `FamilyHub-<version>-docker.zip` for the optional [home hub](#the-home-hub), or use its ready-made container image
 
 Android asks to allow installing apps from your browser or file manager the first time. To build them yourself, see
 [Building](#building).
@@ -158,23 +158,34 @@ can't reach them any more.
 
 ## The home hub
 
-The home hub is the same hub as in the parents' app, built as a plain Java program in a container (`family/server`).
-To build it:
+The home hub is the same hub as in the parents' app, as a plain Java program in a container. A ready-made image,
+`ghcr.io/fedora-man/fedora-family-hub`, runs on x86 and ARM computers alike: ZimaOS, Proxmox, Unraid, Synology,
+TrueNAS, a Raspberry Pi, or any Linux computer with Docker.
 
-```sh
-family/server/dist.sh        # builds it into family/server/build/dist
-```
+1. Make a folder for it, for example `/DATA/AppData/fedora-family-hub` on ZimaOS, and put
+   [`compose.yml`](family/server/compose.yml) in it (it is also in `FamilyHub-<version>-docker.zip` from the
+   releases).
+2. Set `TZ` in `compose.yml` to your time zone, and `HUB_ADDRESS` if the computer has several addresses.
+3. In that folder run `sudo docker compose up -d`. On ZimaOS or in Portainer you can also paste the compose file
+   into their "add a custom app" or "stack" screen.
+4. Open `http://<its address>:47616`: the status page shows a code. In Family Parents open **Parents and home hub**,
+   tap **Add a home hub**, and type the computer's address and the code.
 
-Or download `FamilyHub-<version>-docker.zip` from the releases and unzip it. Copy that folder to the always-on
-computer (on ZimaOS, for example, into
-`/DATA/AppData/fedora-family-hub` over the Files share) and in that folder run `sudo docker compose up -d --build`.
-It uses the host's network, so devices find it like a parent's phone, on port 47615; port 47616 is a status page
-showing the code to pair with. Set `TZ` in `compose.yml` to your time zone, and `HUB_ADDRESS` if the computer has
-several addresses. Its `data/` folder keeps the family; copying a newer build over the folder leaves it alone.
+It uses the host's network (`network_mode: host`) so the family's devices find it by themselves, like a parent's
+phone, on port 47615. Its `data/` folder keeps the family. To update: `sudo docker compose pull` and
+`sudo docker compose up -d`.
 
-Then in Family Parents open **Parents and home hub**, tap **Add a home hub**, and type the computer's address and
-the code from the status page. To reach it from a parent's phone away from home, add its Tailscale (or other VPN)
-address under **Addresses** after the home one. **Remove the home hub** makes it forget the family.
+**On Proxmox**, run it in a Debian or Ubuntu LXC container with **Nesting** turned on (Options → Features), or in a
+VM, with Docker installed. Give the container or VM a network card on your LAN bridge (usually `vmbr0`), so it has
+an address on the same network as the phones and tablets. If the Proxmox firewall is on, allow TCP 47615 and 47616
+and mDNS (UDP 5353). If devices still don't find it, multicast isn't crossing the bridge: set `HUB_ADDRESS`, or type
+the hub's address on the devices.
+
+To build the image yourself instead: `family/server/dist.sh` puts the program, the `Dockerfile` and `compose.yml`
+in `family/server/build/dist`; add `build: .` to the compose file and run `sudo docker compose up -d --build`.
+
+To reach the hub from a parent's phone away from home, add its Tailscale (or other VPN) address under
+**Addresses** after the home one. **Remove the home hub** makes it forget the family.
 
 ## Device owner: the strongest protection
 
@@ -338,7 +349,7 @@ with your own key.
   an Honor tablet (Android 16) as kids' devices, over Wi-Fi and over Bluetooth. **Android TV is written but hasn't
   been run.**
 - The home hub was run in Docker on a Linux computer with emulators: pairing, a kid joining through it, Lock now, the
-  hub going away and coming back.
+  hub going away and coming back. It hasn't been run on Proxmox or on an ARM computer yet.
 - Google Play can't install silently, so a Play install needs a tap on the kid's device. Google Play is usable there
   for up to 10 minutes while such a request waits.
 - Opening hours can't run past midnight.

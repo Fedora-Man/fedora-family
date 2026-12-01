@@ -1,0 +1,45 @@
+# Builds the home hub and publishes it as a container image for x86 and ARM computers, so it runs on ZimaOS, Proxmox,
+# Unraid, Synology or any Docker host without building anything there. Runs for every release, or by hand.
+name: Home hub image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the hub
+        run: ./gradlew --no-configuration-cache :familyhub:installDist
+      - name: Gather what the image needs
+        run: |
+          mkdir -p image
+          cp -r family/server/build/install/familyhub image/
+          cp family/server/Dockerfile image/
+          echo "VERSION=$(grep '^version' family/server/build.gradle.kts | cut -d'"' -f2)" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: image
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/fedora-man/fedora-family-hub:${{ env.VERSION }}
+            ghcr.io/fedora-man/fedora-family-hub:latest

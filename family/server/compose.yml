@@ -1,9 +1,11 @@
-# Fedora Family home hub on the NAS. In this folder:  sudo docker compose up -d --build
-# Then open http://<nas address>:47616 for the pairing code, and in Family Admin tap Add a home hub.
+# Fedora Family home hub. Put this file in a folder on an always-on computer with Docker, and in that folder run:
+#   sudo docker compose up -d
+# Then open http://<its address>:47616 for the pairing code, and in Family Parents open Parents and home hub and tap
+# Add a home hub. To update later:  sudo docker compose pull && sudo docker compose up -d
 services:
   fedora-family-hub:
-    build: .
-    image: fedora-family-hub
+    image: ghcr.io/fedora-man/fedora-family-hub:latest
+    # To build it from the files in this folder instead of downloading it, add:  build: .   and run with --build.
     container_name: fedora-family-hub
     restart: unless-stopped
     # The host's network, so the kids' devices find it over mDNS, as they find a parent's phone.

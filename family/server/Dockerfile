@@ -1,5 +1,9 @@
 # Fedora Family home hub. Built from the folder that dist.sh makes: familyhub/ is the program, built on the computer.
 FROM eclipse-temurin:21-jre
+LABEL org.opencontainers.image.title="Fedora Family home hub" \
+      org.opencontainers.image.description="Keeps a copy of the family so kids' devices stay in reach while the parents are out" \
+      org.opencontainers.image.source="https://github.com/Fedora-Man/fedora-family" \
+      org.opencontainers.image.licenses="GPL-3.0"
 COPY familyhub /app
 # Everything it keeps (the family, its pairing, app files on their way to kids' devices) lives under /data.
 ENV DATA_DIR=/data
