@@ -1,0 +1,156 @@
+# Using the home hub
+
+The home hub is optional. Without it, the parents' phones are the family's hubs, and a kid's tablet can only reach
+the family while one of those phones is around and awake. With a home hub on an always-on computer at home, every
+device connects to it first:
+
+- the kids' tablets stay in reach while both parents are out, so a lock or bonus time from your phone still arrives
+- requests from the kids reach both parents, wherever they are, if the hub can be reached from outside (see
+  [Reaching it away from home](#reaching-it-away-from-home))
+- the family has one more copy of its settings, on a computer instead of a phone
+
+If the hub is switched off, nothing breaks: the parents' phones take over until it is back.
+
+> The pictures come from a test setup. The hub's address in them (`10.0.2.2`) is how a test phone sees the computer;
+> yours will be an address on your home network, such as `192.168.1.10`.
+
+**Steps:** [1. Run the hub](#1-run-the-hub) · [2. Pair it with the family](#2-pair-it-with-the-family) ·
+[3. Check it works](#3-check-it-works) · [Reaching it away from home](#reaching-it-away-from-home) ·
+[Updating](#updating) · [Removing](#removing-it) · [Problems](#problems)
+
+---
+
+## 1. Run the hub
+
+You need a computer at home that is always on and runs Docker: a NAS (ZimaOS, Unraid, Synology, TrueNAS), a Proxmox
+server, a Raspberry Pi, or any Linux computer. The hub's ready-made image, `ghcr.io/fedora-man/fedora-family-hub`,
+works on both x86 and ARM computers.
+
+All you need is one file, [`compose.yml`](../server/compose.yml). Before starting it, change one line in it:
+
+```yaml
+      TZ: Etc/UTC       # your time zone, such as Europe/London
+```
+
+Set it to your time zone (for example `Asia/Dubai` or `America/New_York`). The hub's day starts at midnight there,
+as on the kids' devices.
+
+### On ZimaOS
+
+1. Open **Files** and make a folder for the hub, for example `AppData/fedora-family-hub`.
+2. In ZimaOS's apps screen, add a custom app and import `compose.yml` (paste its contents, or pick the file).
+   Point its `./data` folder at the folder you made, and install.
+
+   Or, over SSH: put `compose.yml` in the folder and run `sudo docker compose up -d` in it.
+
+### On Proxmox
+
+Proxmox runs virtual machines and containers rather than Docker itself, so the hub runs inside one of them:
+
+1. Create a Debian or Ubuntu **LXC container** with **Nesting** turned on (the container's **Options → Features**), or
+   a small VM. Give its network card the **LAN bridge** (usually `vmbr0`), so it gets an address on the same network
+   as your phones and tablets.
+2. Install Docker in it.
+3. Put `compose.yml` in a folder and run `sudo docker compose up -d` in that folder.
+
+If the Proxmox firewall is on, allow TCP ports **47615** and **47616** and UDP **5353** (used to find the hub on the
+network) for that container or VM.
+
+### On anything else with Docker
+
+Put `compose.yml` in a folder and run `sudo docker compose up -d` in it. In Portainer or a similar tool, paste the
+contents of `compose.yml` as a new **stack**.
+
+The hub keeps everything in the `data/` folder next to `compose.yml`. Back that folder up with the rest of the
+computer.
+
+## 2. Pair it with the family
+
+Pairing is done once, from the **admin's** phone.
+
+1. On the computer, or any device on your home network, open the hub's status page at
+   `http://<the computer's address>:47616`. It shows an eight-character **code** and the computer's address.
+
+<p><img src="home-hub/status-code.webp" width="560" alt="The hub's status page: not paired yet, with the code D2MC MRV2 and the server's address"></p>
+
+2. In **Family Parents**, scroll to the bottom of the home screen and open **Parents and home hub**. Tap
+   **Add a home hub**.
+3. Type the computer's address and the code, and tap **Pair**.
+
+<p>
+<img src="home-hub/add-panel.webp" width="260" alt="The Family page with the Add a home hub button">
+<img src="home-hub/add-dialog.webp" width="260" alt="The Add a home hub dialog with the address and the code typed in">
+</p>
+
+The hub gets the whole family from your phone: the kids, the rules and the other parent. The other parent's phone
+and the kids' devices learn about the hub the next time they connect, and connect to it from then on. Nothing needs
+doing on them.
+
+## 3. Check it works
+
+- The Family page shows the home hub as **Connected** with its address.
+- The chip under the family's name on the home screen says **✓ Connected through the home hub**.
+- The hub's status page shows **Family hub is on**, with how many kids' and parents' devices are connected.
+
+<p>
+<img src="home-hub/connected.webp" width="260" alt="The Family page: Home hub, Connected, with its address">
+<img src="home-hub/home-connected.webp" width="260" alt="The home screen chip: Connected through the home hub">
+</p>
+<p><img src="home-hub/status-on.webp" width="560" alt="The hub's status page: Family hub is on, kids' and parents' devices connected"></p>
+
+A kid's device moves to the hub within a minute or so of hearing about it. While the hub is off, the chip says
+**⚠ Home hub out of reach**, and the parents' phones are the hubs again until it is back.
+
+## Reaching it away from home
+
+At home, the devices find the hub by themselves. To reach it from a parent's phone while you are out, you need a way
+into your home network, such as **Tailscale** (or another VPN, or WireGuard on your router):
+
+1. Install Tailscale on the hub's computer (or on your router) and on the parents' phones.
+2. In Family Parents open **Parents and home hub**, tap **Addresses**, and add the hub's Tailscale address after the
+   home one, separated by a comma. Devices try the addresses in that order.
+
+<p><img src="home-hub/addresses.webp" width="300" alt="The Home hub addresses dialog"></p>
+
+Kids' tablets don't need Tailscale: they reach the hub at home, and away from home they use a parent's phone nearby
+(over Wi-Fi or [Bluetooth](bluetooth.md)).
+
+## Updating
+
+In the hub's folder:
+
+```sh
+sudo docker compose pull
+sudo docker compose up -d
+```
+
+The `data/` folder, and with it the family and the pairing, stays as it is. On ZimaOS you can also update the app
+from its screen.
+
+## Removing it
+
+In Family Parents open **Parents and home hub** and tap **Remove the home hub**. The hub forgets the family and shows
+a new code to pair with; each kid's device gets a new secret the next time it connects, since the hub knew them all.
+Then stop the container with `sudo docker compose down`, and delete its folder if you won't use it again.
+
+## Problems
+
+**The devices don't find the hub.** The hub announces itself on the network (mDNS). Some networks don't pass that
+along: Proxmox bridges, mesh Wi-Fi with "client isolation", or a guest network. Pairing with the typed address still
+works, and the devices then use that address. If the computer has several network addresses, set the right one in
+`compose.yml`:
+
+```yaml
+      HUB_ADDRESS: 192.168.1.10
+```
+
+**The status page doesn't open.** Check the container is running (`sudo docker compose ps`), and that ports 47615 and
+47616 aren't blocked by a firewall on the computer.
+
+**Pairing says the code is wrong.** The code changes when the hub is removed from a family. Reload the status page
+and use the code it shows now.
+
+**Times are off by some hours.** Set `TZ` in `compose.yml` to your time zone and run `sudo docker compose up -d`
+again.
+
+See also the [walkthrough](walkthrough.md) and the [FAQ](../README.md#faq).

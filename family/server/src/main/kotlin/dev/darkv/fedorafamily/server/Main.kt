@@ -49,7 +49,7 @@ fun main() {
     while (hub.port.value == 0) Thread.sleep(50)
     val where = fixed.ifEmpty { hub.addresses() }.joinToString(" or ") { "$it:${hub.port.value}" }
     host.log("Fedora Family home hub at $where")
-    if (!hub.paired) host.log("Not paired yet. In Family Admin tap Add a home hub, then type this address and the code ${hub.code}")
+    if (!hub.paired) host.log("Not paired yet. In Family Parents open Parents and home hub, tap Add a home hub, then type this address and the code ${hub.code}")
     else host.log("Paired. Family: ${hub.familyNow()?.name ?: "(waiting for the admin's device)"}")
     status(hub, webPort)
     Thread.currentThread().join()
@@ -67,8 +67,10 @@ private fun status(hub: HomeHub, port: Int) {
             append("@media(prefers-color-scheme:dark){body{background:#16181c;color:#e8eaee}}code{font-size:34px;letter-spacing:4px;font-weight:700}p{line-height:1.5}</style>")
             append("<h1>Fedora Family home hub</h1>")
             if (!hub.paired) {
-                append("<p>Not paired yet. In <b>Family Admin</b> tap <b>Add a home hub</b>, type this server's address and this code:</p>")
+                append("<p>Not paired yet. On the admin's phone, open <b>Family Parents</b>, then <b>Parents and home hub</b>, tap <b>Add a home hub</b>, and type this server's address and this code:</p>")
                 append("<p><code>${hub.code.chunked(4).joinToString(" ")}</code></p>")
+                val a = hub.addresses()
+                if (a.isNotEmpty()) append("<p>This server's address: <b>${a.joinToString(" or ")}</b></p>")
             } else if (f == null || f.name.isEmpty()) {
                 append("<p>Paired. Waiting for the family from the admin's device.</p>")
             } else {

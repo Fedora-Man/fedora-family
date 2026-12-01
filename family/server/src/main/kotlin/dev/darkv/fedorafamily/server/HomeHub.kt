@@ -34,7 +34,7 @@ data class HomeConfig(
  * The family's home hub. Always on at home, so kids' devices and both parents' devices meet here, and the parents'
  * devices only serve as hubs while it is out of reach. It never dials anyone: everyone connects to it.
  *
- * It starts out unpaired and shows a code. The admin types its address and the code into Family Admin, which pairs
+ * It starts out unpaired and shows a code. The admin types its address and the code into Family Parents, which pairs
  * the two and sends it the family. It takes the other parent in with the admin's invite, like the admin's device does.
  */
 class HomeHub(host: HubHost, port: Int = DEFAULT_PORT) : Hub(host, HubRole.HOME, port) {

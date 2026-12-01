@@ -14,8 +14,8 @@ It is two apps built from one code base, and an optional home hub:
 
 Requirements: Android 8.0 or newer on every device. The home hub runs anywhere Docker does.
 
-**New here? See the [walkthrough with pictures](docs/walkthrough.md).** No Wi-Fi? See
-[Connecting over Bluetooth](docs/bluetooth.md).
+**New here? See the [walkthrough with pictures](docs/walkthrough.md).** Also:
+[Using the home hub](docs/home-hub.md) · [Connecting over Bluetooth](docs/bluetooth.md).
 
 ## Download
 
@@ -157,6 +157,8 @@ joined device or release it. Removing the other parent gives every kid's device 
 can't reach them any more.
 
 ## The home hub
+
+**Step by step, with pictures: [Using the home hub](docs/home-hub.md).**
 
 The home hub is the same hub as in the parents' app, as a plain Java program in a container. A ready-made image,
 `ghcr.io/fedora-man/fedora-family-hub`, runs on x86 and ARM computers alike: ZimaOS, Proxmox, Unraid, Synology,
