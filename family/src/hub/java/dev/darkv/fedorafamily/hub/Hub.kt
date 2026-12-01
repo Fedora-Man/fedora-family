@@ -491,7 +491,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
             }
             // App icons, and the kid's own picture filed under its id. A kid's device can't set another kid's picture.
             is Msg.Icons -> addIcons(m.icons.filterKeys { !it.startsWith("kid:") } +
-                listOfNotNull(m.icons[KID_PICTURE_SELF]?.let { kidPictureKey(s.id) to it }))
+                listOfNotNull((m.icons[KID_PICTURE_SELF] ?: m.icons[kidPictureKey(s.id)])?.let { kidPictureKey(s.id) to it }))
             is Msg.Status -> kidChanged(s.id) { it.copy(status = m.status.copy(at = now)) }
             is Msg.Installed -> commit(Mutation.KidInstalled(s.id, m.app), name)
             is Msg.AskTime -> commit(Mutation.KidAskTime(s.id, m.minutes, m.reason), name)

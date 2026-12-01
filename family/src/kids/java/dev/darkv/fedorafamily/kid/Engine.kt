@@ -38,6 +38,7 @@ import dev.darkv.fedorafamily.net.Link
 import dev.darkv.fedorafamily.net.Msg
 import dev.darkv.fedorafamily.net.ICON_MAX
 import dev.darkv.fedorafamily.net.KID_PICTURE_SELF
+import dev.darkv.fedorafamily.net.kidPictureKey
 import dev.darkv.fedorafamily.net.b64
 import dev.darkv.fedorafamily.net.iconParts
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -371,7 +372,16 @@ class Engine private constructor(private val ctx: Context) {
 
     /** Sends the kid's buddy or photo, for the parents' app. */
     fun sendPicture() {
-        worker.execute { try { client.send(Msg.Icons(mapOf(KID_PICTURE_SELF to Look.picture(ctx)))) } catch (_: Exception) {} }
+        worker.execute {
+            try {
+                val p = Look.picture(ctx)
+                // Under this kid's own id too, which this device knows: a hub from before 0.10.1 passes that on as it is,
+                // while newer hubs file "self" under the id they checked.
+                val id = client.config.value.id
+                client.send(Msg.Icons(mapOf(KID_PICTURE_SELF to p) + if (id.isNotEmpty()) mapOf(kidPictureKey(id) to p) else emptyMap()))
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun onOnline(link: Link) {
