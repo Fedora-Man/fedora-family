@@ -1,0 +1,102 @@
+package dev.darkv.fedorafamily.server
+
+import dev.darkv.fedorafamily.JsonFile
+import dev.darkv.fedorafamily.hub.Hub
+import dev.darkv.fedorafamily.hub.HubHost
+import dev.darkv.fedorafamily.hub.HubRole
+import dev.darkv.fedorafamily.model.Family
+import dev.darkv.fedorafamily.net.DEFAULT_PORT
+import dev.darkv.fedorafamily.net.HubHandshake
+import dev.darkv.fedorafamily.net.Link
+import dev.darkv.fedorafamily.net.ROLE_PARENT
+import dev.darkv.fedorafamily.net.b64
+import dev.darkv.fedorafamily.net.inviteKey
+import dev.darkv.fedorafamily.net.newId
+import dev.darkv.fedorafamily.net.newInviteCode
+import dev.darkv.fedorafamily.net.unb64
+import kotlinx.serialization.Serializable
+import java.io.File
+
+/**
+ * The home hub's own settings, kept apart from the family. [adminSecret] is shared with the admin's device only;
+ * [code] is what the admin types to pair while there is no family here yet.
+ */
+@Serializable
+data class HomeConfig(
+    val id: String = newId(),
+    val adminId: String = "",
+    val adminSecret: String = "",
+    val code: String = "",
+    val failures: Int = 0,
+)
+
+/**
+ * The family's home hub. Always on at home, so kids' devices and both parents' devices meet here, and the parents'
+ * devices only serve as hubs while it is out of reach. It never dials anyone: everyone connects to it.
+ *
+ * It starts out unpaired and shows a code. The admin types its address and the code into Family Admin, which pairs
+ * the two and sends it the family. It takes the other parent in with the admin's invite, like the admin's device does.
+ */
+class HomeHub(host: HubHost, port: Int = DEFAULT_PORT) : Hub(host, HubRole.HOME, port) {
+    private val file = JsonFile(File(host.dir, "home.json"), HomeConfig.serializer()) { HomeConfig() }
+    @Volatile var config = file.load()
+        private set
+
+    init {
+        if (config.adminSecret.isEmpty() && config.code.isEmpty()) save(config.copy(code = newInviteCode()))
+        else save(config)
+    }
+
+    override val selfId: String get() = config.id
+    val paired get() = config.adminSecret.isNotEmpty()
+    /** The code to pair with, while unpaired. */
+    val code get() = if (paired) "" else config.code
+
+    private fun save(c: HomeConfig) {
+        config = c
+        file.save(c)
+    }
+
+    fun familyNow(): Family? = family.value
+
+    override fun knowsReplica(id: String) = super.knowsReplica(id) || (paired && id == config.adminId)
+
+    override fun replicaSecrets(id: String): List<ByteArray> =
+        if (paired && id == config.adminId) listOf(unb64(config.adminSecret)) else super.replicaSecrets(id)
+
+    override fun pair(hs: HubHandshake, link: Link) {
+        val ok = synchronized(this) {
+            when {
+                paired || state.name.isNotEmpty() -> { hs.refuse("busy"); false }
+                !hs.proves(inviteKey(config.code)) -> {
+                    // Five wrong guesses and the code changes.
+                    val n = config.failures + 1
+                    save(if (n >= 5) config.copy(code = newInviteCode(), failures = 0) else config.copy(failures = n))
+                    if (n >= 5) host.log("Too many wrong codes. The new pairing code is ${config.code}")
+                    hs.refuse("code")
+                    false
+                }
+                else -> {
+                    val key = inviteKey(config.code)
+                    save(config.copy(adminId = hs.hello.id, adminSecret = b64(hs.newSecret), code = "", failures = 0))
+                    hs.accept(key, ROLE_PARENT, selfId)
+                    true
+                }
+            }
+        }
+        if (!ok) return
+        host.log("Paired with the admin's device. Waiting for the family…")
+        runPeer(Session(link, hs.hello.id))
+    }
+
+    override fun changed(before: Family, now: Family) {
+        if (before.name != now.name || before.kids.size != now.kids.size || before.parents.size != now.parents.size)
+            host.log("Family \"${now.name}\": ${now.kids.size} kids, ${1 + now.parents.size} parents")
+    }
+
+    /** Removed from the family: a new identity, and a new code to pair with again. */
+    override fun forgotten() {
+        save(HomeConfig(code = newInviteCode()))
+        host.log("Removed from the family. Pair again with the code ${config.code}")
+    }
+}

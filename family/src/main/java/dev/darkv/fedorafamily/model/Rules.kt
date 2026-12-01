@@ -1,0 +1,490 @@
+package dev.darkv.fedorafamily.model
+
+import kotlinx.serialization.Serializable
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/** The rule for [pkg] on this kid's device: the kid's own rule, else the family's, else blocked. */
+fun Family.ruleFor(kid: Kid, pkg: String): AppRule = kid.apps[pkg] ?: apps[pkg] ?: AppRule(AppMode.BLOCKED)
+
+/** This kid's hours and time: their own, else the family's. */
+fun Family.daysFor(kid: Kid): List<DayRule> = kid.days ?: days
+
+/** This kid's breaks: their own, else the family's. */
+fun Family.breaksFor(kid: Kid): BreakRule = kid.breaks ?: breaks
+
+fun Family.policyFor(kid: Kid) = KidPolicy(
+    name = kid.name,
+    family = name,
+    days = daysFor(kid),
+    breaks = breaksFor(kid),
+    rules = apps + kid.apps,
+    defaultMode = AppMode.BLOCKED,
+    grants = kid.grants,
+    commands = kid.commands,
+    locked = kid.locked,
+    wishes = kid.wishes,
+    groups = groups,
+    homes = home?.addresses.orEmpty(),
+    allowOffline = kid.allowOffline,
+    offlineUntil = kid.offlineUntil,
+    offlineGraceMin = kid.offlineGraceMin,
+    learnFirst = kid.learnFirst,
+    style = kid.style,
+    lang = kid.lang,
+    timeRequest = kid.timeRequest,
+    chores = chores,
+    claimed = kid.claims.map { it.chore },
+    earned = kid.earned.map { it.chore },
+)
+
+fun KidPolicy.ruleFor(pkg: String): AppRule = rules[pkg] ?: AppRule(defaultMode)
+
+enum class Reason { OPEN, PARENT, SCHEDULE, LIMIT, NO_TIME_TODAY, OFFLINE, BREAK }
+
+/**
+ * How long airplane mode or Wi-Fi off goes unanswered before the device locks, unless a parent picked another time
+ * for the kid. Long enough that a dropped Wi-Fi or a quick switch doesn't lock it.
+ */
+const val DEFAULT_OFFLINE_GRACE_MIN = 10
+
+/** The choices a parent has for that, in minutes. */
+val OFFLINE_GRACE_CHOICES = listOf(1, 5, 10, 15, 30)
+
+/** Whether the device must stay connected right now: unless a parent allowed it to be used offline. */
+fun KidPolicy.mustStayOnline(now: Long) = !allowOffline && now >= offlineUntil
+
+/**
+ * Whether the device is locked right now. [unlockAt] is when it opens again by itself (epoch ms), if it does.
+ * [leftSec] is the screen time left while open, or -1 when nothing is counting down.
+ */
+data class Verdict(val reason: Reason, val unlockAt: Long? = null, val leftSec: Int = -1) {
+    val locked get() = reason != Reason.OPEN
+}
+
+fun dayIndex(date: LocalDate) = date.dayOfWeek.value - 1
+
+fun evaluate(policy: KidPolicy, state: DayState, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): Verdict {
+    if (policy.locked) return Verdict(Reason.PARENT)
+    val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), zone)
+    val today = now.toLocalDate()
+    val rule = policy.days.getOrElse(dayIndex(today)) { DayRule() }
+    val minute = now.hour * 60 + now.minute
+    val sameDay = state.day == today.toString()
+    val used = if (sameDay) state.usedSec else 0
+    val bonus = if (sameDay) state.bonusMin else 0
+    val allowed = if (rule.limitMin < 0) -1 else (rule.limitMin + bonus) * 60
+
+    fun nextOpen(): Long? {
+        // Later today, or the first following day that has any screen time.
+        if (minute < rule.open && rule.limitMin != 0 && (allowed < 0 || used < allowed))
+            return today.atStartOfDay(zone).plusMinutes(rule.open.toLong()).toInstant().toEpochMilli()
+        for (i in 1..7) {
+            val d = today.plusDays(i.toLong())
+            val r = policy.days.getOrElse(dayIndex(d)) { DayRule() }
+            if (r.limitMin != 0 && r.close > r.open)
+                return d.atStartOfDay(zone).plusMinutes(r.open.toLong()).toInstant().toEpochMilli()
+        }
+        return null
+    }
+
+    if (allowed == 0) return Verdict(Reason.NO_TIME_TODAY, nextOpen())
+    if (allowed in 1..used) return Verdict(Reason.LIMIT, nextOpen())
+
+    val inHours = minute >= rule.open && minute < rule.close
+    val extended = nowMs < state.openUntil
+    if (!inHours && !extended) return Verdict(Reason.SCHEDULE, nextOpen())
+
+    val secondOfDay = minute * 60 + now.second
+    val hoursLeft = if (inHours) rule.close * 60 - secondOfDay else 0
+    val extendedLeft = if (extended) ((state.openUntil - nowMs) / 1000).toInt() else 0
+    val windowLeft = maxOf(hoursLeft, extendedLeft)
+    val limitLeft = if (allowed < 0) Int.MAX_VALUE else allowed - used
+    // A break only matters while the device would be open: it never adds to a lock for the day or the hours.
+    if (policy.breaks.on && nowMs < state.breakUntil && sameDay) return Verdict(Reason.BREAK, state.breakUntil, minOf(windowLeft, limitLeft))
+    return Verdict(Reason.OPEN, leftSec = minOf(windowLeft, limitLeft))
+}
+
+/**
+ * Counts [sec] seconds for the breaks: of screen time when [playing], else of time away. A break starts once the play
+ * since the last one reaches the rule; a pause as long as a break starts the count again.
+ */
+fun countBreaks(policy: KidPolicy, state: DayState, sec: Int, playing: Boolean, nowMs: Long): DayState {
+    val rule = policy.breaks
+    if (!rule.on) return if (state.playSec == 0 && state.restSec == 0 && state.breakUntil == 0L) state else state.copy(playSec = 0, restSec = 0, breakUntil = 0)
+    if (nowMs < state.breakUntil) return state
+    if (!playing) {
+        val rest = state.restSec + sec
+        return if (rest >= rule.breakMin * 60) state.copy(playSec = 0, restSec = 0) else state.copy(restSec = rest)
+    }
+    val play = state.playSec + sec
+    return if (play >= rule.everyMin * 60) state.copy(playSec = 0, restSec = 0, breakUntil = nowMs + rule.breakMin * 60_000L)
+    else state.copy(playSec = play, restSec = 0)
+}
+
+/** Seconds of screen time until the next break, or -1 without breaks. */
+fun untilBreak(policy: KidPolicy, state: DayState): Int =
+    if (!policy.breaks.on) -1 else (policy.breaks.everyMin * 60 - state.playSec).coerceAtLeast(0)
+
+/** Whether [pkg] may be used right now, apart from the device lock. */
+fun appBlocked(policy: KidPolicy, state: DayState, pkg: String, today: String): Boolean {
+    val rule = policy.ruleFor(pkg)
+    if (rule.mode == AppMode.BLOCKED) return true
+    if (rule.mode == AppMode.ALWAYS || rule.limitMin < 0) return false
+    val sameDay = state.day == today
+    val used = if (sameDay) state.appSec[pkg] ?: 0 else 0
+    val bonus = if (sameDay) state.appBonus[pkg] ?: 0 else 0
+    return used >= (rule.limitMin + bonus) * 60
+}
+
+/**
+ * Takes in the bonus time the device hasn't counted yet. Bonus for the device raises today's limit, and also moves
+ * closing time: later by that much during opening hours, or that long from now outside them.
+ */
+fun applyGrants(policy: KidPolicy, state: DayState, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): DayState {
+    val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), zone)
+    val today = now.toLocalDate()
+    var s = if (state.day == today.toString()) state
+    else DayState(day = today.toString(), openUntil = state.openUntil)
+    for (g in policy.grants) {
+        if (g.day != s.day || g.id in s.applied) continue
+        s = if (g.pkg != null) {
+            s.copy(appBonus = s.appBonus + (g.pkg to (s.appBonus[g.pkg] ?: 0) + g.minutes), applied = s.applied + g.id)
+        } else {
+            val rule = policy.days.getOrElse(dayIndex(today)) { DayRule() }
+            val minute = now.hour * 60 + now.minute
+            val close = today.atStartOfDay(zone).plusMinutes(rule.close.toLong()).toInstant().toEpochMilli()
+            val from = maxOf(nowMs, s.openUntil, if (minute >= rule.open && minute < rule.close) close else 0)
+            s.copy(bonusMin = s.bonusMin + g.minutes, openUntil = from + g.minutes * 60_000L, applied = s.applied + g.id)
+        }
+    }
+    return s
+}
+
+/** A change to the family, made on the admin's device or sent to it by a parent. */
+@Serializable
+sealed class Mutation {
+    @Serializable data class SetFamilyApp(val pkg: String, val rule: AppRule?) : Mutation()
+    @Serializable data class SetDefaultMode(val mode: AppMode) : Mutation()
+    /** Where [pkg] sits on the kids' home screens; null goes back to the device's guess. */
+    @Serializable data class SetAppGroup(val pkg: String, val group: AppGroup?) : Mutation()
+    @Serializable data class SetKidApp(val kid: String, val pkg: String, val rule: AppRule?) : Mutation()
+    /** Without [kid], the hours for all kids. For one kid, [days] null means follow the hours for all kids. */
+    @Serializable data class SetDays(val kid: String? = null, val days: List<DayRule>? = null) : Mutation()
+    /** The days of the family's weekend, Monday 0. */
+    @Serializable data class SetWeekend(val days: List<Int>) : Mutation()
+    /** Without [kid], the breaks for all kids. For one kid, [rule] null means follow the breaks for all kids. */
+    @Serializable data class SetBreaks(val kid: String? = null, val rule: BreakRule? = null) : Mutation()
+    /** [label] names the app in the log; the hub fills it in. */
+    @Serializable data class AddBonus(val kid: String, val minutes: Int, val pkg: String? = null, val label: String = "") : Mutation()
+    @Serializable data class SetLocked(val kid: String, val locked: Boolean) : Mutation()
+    /** One of: [url] of an APK, [fileId] of an APK sent to the hub, or [play], the app's id on Google Play. */
+    @Serializable data class Install(val kid: String, val label: String, val url: String = "", val fileId: String = "", val play: String = "") : Mutation()
+    @Serializable data class Uninstall(val kid: String, val pkg: String, val label: String) : Mutation()
+    @Serializable data class CancelCommand(val kid: String, val id: String) : Mutation()
+    @Serializable data class DismissTimeRequest(val kid: String) : Mutation()
+    @Serializable data class DismissAppRequest(val kid: String, val pkg: String) : Mutation()
+    /**
+     * Says yes to an app the kid asked for: it is allowed for that kid, and installed from Google Play if it isn't on
+     * the device yet. [play] is the app's Google Play link or id, for a wish that only has a name. [installed] says
+     * whether the app is on the kid's device already; the hub fills it in.
+     */
+    @Serializable data class GrantWish(val kid: String, val wish: String, val play: String = "", val installed: Boolean = false) : Mutation()
+    @Serializable data class DenyWish(val kid: String, val wish: String) : Mutation()
+    /** [minutes] above 0 allows the device offline for that long; otherwise [allowed] says whether it may be offline at all. */
+    /** The kid's screens: [style], [lang] ("en" or "ar"), and [learnFirst] minutes of Learn apps before Play and Watch. */
+    @Serializable data class SetKidScreen(val kid: String, val style: KidStyle, val lang: String, val learnFirst: Int) : Mutation()
+    /** Adds or changes a task for all kids. */
+    @Serializable data class SetChore(val chore: Chore) : Mutation()
+    @Serializable data class RemoveChore(val id: String) : Mutation()
+    /** A parent's answer to a kid saying they did a task: yes gives the task's minutes for today. */
+    @Serializable data class AnswerClaim(val kid: String, val claim: String, val yes: Boolean) : Mutation()
+    @Serializable data class SetOffline(val kid: String, val allowed: Boolean, val minutes: Int = 0) : Mutation()
+    /** How many minutes offline before the kid's device locks. */
+    @Serializable data class SetOfflineGrace(val kid: String, val minutes: Int) : Mutation()
+    @Serializable data class Approve(val request: String, val name: String) : Mutation()
+    @Serializable data class Reject(val request: String) : Mutation()
+
+    // Admin only
+    @Serializable data class RenameFamily(val name: String, val admin: String) : Mutation()
+    /** Only while there is no other parent yet. The hub fills in [code]. */
+    @Serializable data class CreateInvite(val name: String, val code: String = "") : Mutation()
+    @Serializable data class RevokeInvite(val code: String) : Mutation()
+    @Serializable data class RemoveParent(val id: String) : Mutation()
+    @Serializable data class RenameKid(val kid: String, val name: String) : Mutation()
+    @Serializable data class RemoveKid(val kid: String) : Mutation()
+    /** The home hub joined (made by the admin's device once paired with it), or its addresses changed. */
+    @Serializable data class SetHome(val id: String, val name: String, val addresses: List<String>) : Mutation()
+    @Serializable data class RemoveHome(val id: String) : Mutation()
+
+    // Made by a hub from what happened on the network or on a kid's device, so that both parents' devices learn it
+    @Serializable data class AddParent(val id: String, val name: String, val device: String, val secret: String, val code: String) : Mutation()
+    @Serializable data class InviteFailed(val n: Int = 1) : Mutation()
+    @Serializable data class KidJoin(val request: JoinRequest) : Mutation()
+    @Serializable data class KidInstalled(val kid: String, val app: AppInfo) : Mutation()
+    @Serializable data class KidAskTime(val kid: String, val minutes: Int, val reason: String = "") : Mutation()
+    /** The kid says they did [chore] today. */
+    @Serializable data class KidDidChore(val kid: String, val chore: String) : Mutation()
+    @Serializable data class KidAskApp(val kid: String, val label: String, val pkg: String = "") : Mutation()
+    @Serializable data class KidResult(val kid: String, val id: String, val ok: Boolean, val pkg: String = "", val text: String = "") : Mutation()
+    @Serializable data class KidNextSecret(val kid: String, val secret: String) : Mutation()
+    /** The kid's device has used its new secret, so the old one is done with. */
+    @Serializable data class KidSecret(val kid: String) : Mutation()
+    /** The kid's device was offline on purpose from [from] to [to] (epoch ms), and locked for it. */
+    @Serializable data class KidWentOffline(val kid: String, val from: Long, val to: Long) : Mutation()
+
+    val adminOnly
+        get() = this is RenameFamily || this is CreateInvite || this is RevokeInvite || this is RemoveParent ||
+            this is RenameKid || this is RemoveKid || this is AddParent || this is InviteFailed ||
+            this is SetHome || this is RemoveHome
+
+    /** The home hub takes the other parent in with the admin's invite, so these count as the admin's when it makes them. */
+    val homeMay get() = this is AddParent || this is InviteFailed
+}
+
+/** Takes in a kid's request for an app, or returns the kid unchanged when there is nothing to ask for.
+ * Asking again for the same app moves the request to the end instead of adding a second one. */
+fun Kid.wish(label: String, pkg: String, now: Long, id: String): Kid {
+    val p = pkg.takeIf { it.isNotBlank() }?.let { playId(it) }.orEmpty()
+    val l = label.trim().take(60).ifEmpty { p }
+    if (l.isEmpty()) return this
+    val same = wishes.firstOrNull { (p.isNotEmpty() && it.pkg == p) || (p.isEmpty() && it.pkg.isEmpty() && it.label.equals(l, true)) }
+    val k = copy(wishes = (wishes - listOfNotNull(same) + AppWish(same?.id ?: id, l, p, now)).takeLast(30))
+    return if (same == null) k.logged(now, "$name asked for $l") else k
+}
+
+/** The app id in a Google Play link such as https://play.google.com/store/apps/details?id=org.example.app, or in the id itself. */
+fun playId(text: String): String? {
+    val t = text.trim()
+    val id = Regex("[?&]id=([A-Za-z0-9._]+)").find(t)?.groupValues?.get(1) ?: t
+    return id.takeIf { Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+").matches(it) }
+}
+
+const val INVITE_MINUTES = 15
+const val LOG_SIZE = 40
+
+fun Kid.logged(now: Long, text: String) = copy(log = (listOf(LogEntry(now, text)) + log).take(LOG_SIZE))
+
+private fun Family.withKid(id: String, change: (Kid) -> Kid) = copy(kids = kids.map { if (it.id == id) change(it) else it })
+
+private fun <K, V> Map<K, V>.with(key: K, value: V?) = if (value == null) this - key else this + (key to value)
+
+fun minutesText(m: Int) = when {
+    m < 60 -> "$m min"
+    m % 60 == 0 -> "${m / 60} h"
+    else -> "${m / 60} h ${m % 60} min"
+}
+
+/**
+ * Applies [m] as made by [who]. Changes that are for the admin only are ignored when [admin] is false.
+ * [newId] makes ids and [newCode] invite codes, [today] is the hub's date for bonus time.
+ */
+fun Family.apply(
+    m: Mutation, admin: Boolean, who: String, now: Long, today: String,
+    newId: () -> String, newCode: () -> String = newId,
+): Family {
+    if (m.adminOnly && !admin) return this
+    return when (m) {
+        is Mutation.SetFamilyApp -> copy(apps = apps.with(m.pkg, m.rule))
+        // Apps without a rule are always blocked now; older changes that said otherwise do nothing.
+        is Mutation.SetDefaultMode -> this
+        is Mutation.SetAppGroup -> copy(groups = groups.with(m.pkg, m.group))
+        // Deciding about an app also answers the kid's request for it.
+        is Mutation.SetKidApp -> withKid(m.kid) { it.copy(apps = it.apps.with(m.pkg, m.rule), appRequests = it.appRequests.filter { a -> a.pkg != m.pkg }) }
+        is Mutation.SetDays -> {
+            val days = m.days?.let { list ->
+                if (list.size != 7) return this
+                list.map { d ->
+                    val open = d.open.coerceIn(0, 24 * 60)
+                    DayRule(open, d.close.coerceIn(open, 24 * 60), d.limitMin.coerceIn(-1, 24 * 60))
+                }
+            }
+            when {
+                m.kid == null -> if (days == null) this else copy(days = days)
+                else -> withKid(m.kid) { it.copy(days = days) }
+            }
+        }
+        is Mutation.SetWeekend -> {
+            val d = m.days.filter { it in 0..6 }.distinct().sorted()
+            if (d.isEmpty() || d.size > 3) this else copy(weekend = d)
+        }
+        is Mutation.SetBreaks -> {
+            val rule = m.rule?.let { BreakRule(it.everyMin.coerceIn(0, 24 * 60), it.breakMin.coerceIn(1, 120)) }
+            when {
+                m.kid == null -> if (rule == null) this else copy(breaks = rule)
+                else -> withKid(m.kid) { it.copy(breaks = rule) }
+            }
+        }
+        is Mutation.AddBonus -> if (m.minutes <= 0) this else withKid(m.kid) {
+            val label = m.pkg?.let { p -> m.label.ifBlank { p } }
+            it.copy(
+                // Bonus from earlier days no longer counts and can go.
+                grants = it.grants.filter { g -> g.day == today } + Grant(newId(), today, m.minutes.coerceAtMost(24 * 60), m.pkg),
+                timeRequest = if (m.pkg == null) null else it.timeRequest,
+            ).logged(now, "$who gave ${minutesText(m.minutes)} bonus" + (label?.let { l -> " for $l" } ?: ""))
+        }
+        is Mutation.SetLocked -> withKid(m.kid) {
+            if (it.locked == m.locked) it
+            else it.copy(locked = m.locked).logged(now, if (m.locked) "$who locked the device" else "$who unlocked the device")
+        }
+        is Mutation.Install -> if (m.url.isBlank() && m.fileId.isBlank() && playId(m.play) == null) this else withKid(m.kid) {
+            val type = when {
+                m.fileId.isNotBlank() -> CommandType.INSTALL_FILE
+                m.url.isNotBlank() -> CommandType.INSTALL_URL
+                else -> CommandType.INSTALL_PLAY
+            }
+            it.copy(commands = it.commands + Command(newId(), type, m.label, pkg = playId(m.play).orEmpty(), url = m.url.trim(), fileId = m.fileId))
+                .logged(now, "$who asked to install ${m.label}")
+        }
+        is Mutation.Uninstall -> withKid(m.kid) {
+            if (it.commands.any { c -> c.type == CommandType.UNINSTALL && c.pkg == m.pkg }) it
+            else it.copy(commands = it.commands + Command(newId(), CommandType.UNINSTALL, m.label, pkg = m.pkg), appRequests = it.appRequests.filter { a -> a.pkg != m.pkg })
+                .logged(now, "$who asked to uninstall ${m.label}")
+        }
+        is Mutation.CancelCommand -> withKid(m.kid) { it.copy(commands = it.commands.filter { c -> c.id != m.id }) }
+        is Mutation.DismissTimeRequest -> withKid(m.kid) { it.copy(timeRequest = null) }
+        is Mutation.DismissAppRequest -> withKid(m.kid) { it.copy(appRequests = it.appRequests.filter { a -> a.pkg != m.pkg }) }
+        is Mutation.GrantWish -> withKid(m.kid) {
+            val w = it.wishes.firstOrNull { w -> w.id == m.wish } ?: return@withKid it
+            val pkg = playId(m.play) ?: playId(w.pkg) ?: return@withKid it
+            val label = w.label.ifBlank { pkg }
+            val there = m.installed
+            val busy = it.commands.any { c -> c.pkg == pkg && c.type != CommandType.UNINSTALL }
+            it.copy(
+                apps = it.apps + (pkg to AppRule(AppMode.ALLOWED)),
+                wishes = it.wishes - w,
+                appRequests = it.appRequests.filter { a -> a.pkg != pkg },
+                commands = if (there || busy) it.commands else it.commands + Command(newId(), CommandType.INSTALL_PLAY, label, pkg = pkg),
+            ).logged(now, if (there) "$who allowed $label, which ${it.name} asked for" else "$who said yes to $label and asked to install it")
+        }
+        is Mutation.DenyWish -> withKid(m.kid) {
+            val w = it.wishes.firstOrNull { w -> w.id == m.wish } ?: return@withKid it
+            it.copy(wishes = it.wishes - w).logged(now, "$who said no to ${w.label}")
+        }
+
+        is Mutation.SetOfflineGrace -> withKid(m.kid) {
+            val n = m.minutes.coerceIn(1, 120)
+            if (it.offlineGraceMin == n) it else it.copy(offlineGraceMin = n).logged(now, "$who set ${it.name}'s device to lock after ${minutesText(n)} offline")
+        }
+        is Mutation.SetKidScreen -> withKid(m.kid) {
+            it.copy(style = m.style, lang = if (m.lang == "ar") "ar" else "en", learnFirst = m.learnFirst.coerceIn(0, 180))
+        }
+        is Mutation.SetChore -> {
+            val c = m.chore.copy(title = m.chore.title.trim().take(40), minutes = m.chore.minutes.coerceIn(5, 180), emoji = m.chore.emoji.take(8).ifBlank { "⭐" })
+            if (c.title.isEmpty()) this
+            else copy(chores = (if (chores.any { it.id == c.id }) chores.map { if (it.id == c.id) c else it } else chores + c).take(30))
+        }
+        is Mutation.RemoveChore -> copy(chores = chores.filter { it.id != m.id })
+        is Mutation.AnswerClaim -> withKid(m.kid) { k ->
+            val cl = k.claims.firstOrNull { it.id == m.claim } ?: return@withKid k
+            val c = chores.firstOrNull { it.id == cl.chore }
+            val rest = k.copy(claims = k.claims - cl)
+            if (!m.yes || c == null) rest.logged(now, "$who said not yet to ${c?.title ?: "a task"}")
+            else rest.copy(
+                grants = k.grants.filter { g -> g.day == today } + Grant(newId(), today, c.minutes),
+                earned = (k.earned.filter { e -> e.day == today } + cl.copy(day = today)).takeLast(30),
+            ).logged(now, "${k.name} earned ${minutesText(c.minutes)} for ${c.title}, $who said yes")
+        }
+        is Mutation.SetOffline -> withKid(m.kid) {
+            when {
+                m.minutes > 0 -> it.copy(offlineUntil = now + m.minutes * 60_000L).logged(now, "$who allowed ${it.name}'s device offline for ${minutesText(m.minutes)}")
+                m.allowed -> it.copy(allowOffline = true, offlineUntil = 0).logged(now, "$who allowed ${it.name}'s device offline")
+                else -> it.copy(allowOffline = false, offlineUntil = 0).logged(now, "$who set ${it.name}'s device to stay connected")
+            }
+        }
+        is Mutation.RenameFamily -> copy(name = m.name.trim(), admin = m.admin.trim())
+        is Mutation.CreateInvite -> if (parents.isNotEmpty()) this else copy(
+            invites = invites.filter { it.expires > now } + Invite(m.code.ifEmpty { newCode() }, m.name.trim(), now + INVITE_MINUTES * 60_000L),
+        )
+        is Mutation.RevokeInvite -> copy(invites = invites.filter { it.code != m.code })
+        is Mutation.RemoveParent -> {
+            val p = parents.firstOrNull { it.id == m.id } ?: return this
+            // The kids' devices get new secrets, so that the removed parent's device can't reach them any more.
+            copy(parents = parents - p, removed = removed + Removed(p.id, p.secret), kids = kids.map { it.copy(rekey = true) })
+        }
+        is Mutation.Approve -> {
+            val r = requests.firstOrNull { it.id == m.request } ?: return this
+            val name = m.name.trim().ifEmpty { r.name }
+            copy(
+                requests = requests - r,
+                kids = kids.filter { it.id != r.id } +
+                    Kid(r.id, name, r.device, r.secret).logged(now, "$who approved $name's device"),
+            )
+        }
+        is Mutation.Reject -> copy(requests = requests.filter { it.id != m.request })
+        is Mutation.RenameKid -> if (m.name.isBlank()) this else withKid(m.kid) { it.copy(name = m.name.trim()) }
+        is Mutation.RemoveKid -> {
+            val k = kid(m.kid) ?: return this
+            copy(kids = kids - k, removed = removed + Removed(k.id, k.secret))
+        }
+
+        is Mutation.SetHome -> if (home != null && home.id != m.id) this else
+            copy(home = HomeHub(m.id, m.name.take(40).ifBlank { "Home hub" }, m.addresses.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(4)))
+        is Mutation.RemoveHome -> if (home?.id != m.id) this else
+            // It knew every kid's secret: the kids' devices get new ones.
+            copy(home = null, kids = kids.map { it.copy(rekey = true) })
+        is Mutation.AddParent -> if (parents.any { it.id != m.id }) this else copy(
+            invites = invites.filter { it.code != m.code },
+            parents = listOf(Parent(m.id, m.name.take(40).ifBlank { "Parent" }, m.device.take(60), m.secret)),
+        )
+        // Five wrong guesses use up every open invite.
+        is Mutation.InviteFailed -> copy(invites = invites.map { it.copy(failures = it.failures + m.n) }.filter { it.failures < 5 && it.expires > now })
+        is Mutation.KidJoin -> {
+            val r = m.request
+            if (kid(r.id) != null || parents.any { it.id == r.id } || r.id == adminId) this
+            else copy(requests = (requests.filter { it.id != r.id } + r.copy(name = r.name.take(40).ifBlank { "Kid" }, device = r.device.take(60))).takeLast(10))
+        }
+        is Mutation.KidInstalled -> withKid(m.kid) { kid ->
+            val pkg = m.app.pkg
+            val label = m.app.label.take(60)
+            // Apps a parent already decided about, or is installing right now, need no question.
+            if (pkg in kid.apps || pkg in apps || kid.commands.any { it.pkg == pkg }) kid
+            else kid.copy(
+                apps = kid.apps + (pkg to AppRule(AppMode.BLOCKED)),
+                appRequests = (kid.appRequests.filter { it.pkg != pkg } + m.app.copy(label = label)).takeLast(30),
+            ).logged(now, "${kid.name} installed $label")
+        }
+        is Mutation.KidAskTime -> withKid(m.kid) {
+            it.copy(timeRequest = TimeRequest(m.minutes.coerceIn(5, 180), now, m.reason.take(20)))
+        }
+        is Mutation.KidDidChore -> {
+            val c = chores.firstOrNull { it.id == m.chore } ?: return this
+            withKid(m.kid) {
+                // Once a day each, and not again while a parent hasn't answered.
+                if (it.claims.any { x -> x.chore == c.id && x.day == today } || it.earned.any { x -> x.chore == c.id && x.day == today }) it
+                else it.copy(claims = (it.claims.filter { x -> x.day == today } + Claim(newId(), c.id, today, now)).takeLast(20))
+            }
+        }
+        is Mutation.KidAskApp -> withKid(m.kid) { it.wish(m.label, m.pkg, now, newId()) }
+        is Mutation.KidResult -> withKid(m.kid) { kid ->
+            val c = kid.commands.firstOrNull { it.id == m.id } ?: return@withKid kid
+            val verb = if (c.type == CommandType.UNINSTALL) "Uninstalled" else "Installed"
+            val failed = if (c.type == CommandType.UNINSTALL) "Couldn't uninstall" else "Couldn't install"
+            var k = kid.copy(commands = kid.commands - c)
+                .logged(now, if (m.ok) "$verb ${c.label}" else "$failed ${c.label}: ${m.text.take(200)}")
+            // An app a parent installed is meant to be used, so it starts out allowed.
+            val held = k.appRequests.any { it.pkg == m.pkg }
+            if (m.ok && c.type != CommandType.UNINSTALL && m.pkg.isNotEmpty() && (held || (m.pkg !in k.apps && m.pkg !in apps)))
+                k = k.copy(apps = k.apps + (m.pkg to AppRule(AppMode.ALLOWED)), appRequests = k.appRequests.filter { it.pkg != m.pkg })
+            k
+        }
+        is Mutation.KidNextSecret -> withKid(m.kid) { if (it.rekey && it.nextSecret.isEmpty()) it.copy(nextSecret = m.secret) else it }
+        is Mutation.KidWentOffline -> withKid(m.kid) {
+            val at = Instant.ofEpochMilli(m.from).atZone(ZoneId.systemDefault()).toLocalTime().withSecond(0).withNano(0)
+            val min = ((m.to - m.from) / 60_000).toInt().coerceAtLeast(1)
+            it.logged(now, "${it.name}'s device was out of touch from $at for ${minutesText(min)}, and locked.")
+        }
+        is Mutation.KidSecret -> withKid(m.kid) { if (it.nextSecret.isEmpty()) it else it.copy(secret = it.nextSecret, nextSecret = "", rekey = false) }
+    }
+}
+
+/** What a kid's reason for more time means, for the parents' screens. */
+fun reasonText(reason: String) = when (reason) {
+    "homework" -> "for homework"
+    "game" -> "to finish a game"
+    "family" -> "watching with the family"
+    "" -> ""
+    else -> reason
+}

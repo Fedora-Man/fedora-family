@@ -1,0 +1,700 @@
+package dev.darkv.fedorafamily.hub
+
+import dev.darkv.fedorafamily.JsonFile
+import dev.darkv.fedorafamily.model.Family
+import dev.darkv.fedorafamily.model.JoinRequest
+import dev.darkv.fedorafamily.model.KidPolicy
+import dev.darkv.fedorafamily.model.Mark
+import dev.darkv.fedorafamily.model.Mutation
+import dev.darkv.fedorafamily.model.OpLog
+import dev.darkv.fedorafamily.model.Replica
+import dev.darkv.fedorafamily.model.policyFor
+import dev.darkv.fedorafamily.model.reasonText
+import dev.darkv.fedorafamily.net.CHUNK
+import dev.darkv.fedorafamily.net.DEFAULT_PORT
+import dev.darkv.fedorafamily.net.Frame
+import dev.darkv.fedorafamily.net.HubHandshake
+import dev.darkv.fedorafamily.net.ICON_MAX
+import dev.darkv.fedorafamily.net.KID_PICTURE_SELF
+import dev.darkv.fedorafamily.net.kidPictureKey
+import dev.darkv.fedorafamily.net.Link
+import dev.darkv.fedorafamily.net.MODE_AUTH
+import dev.darkv.fedorafamily.net.MODE_INVITE
+import dev.darkv.fedorafamily.net.MODE_JOIN
+import dev.darkv.fedorafamily.net.MODE_PAIR
+import dev.darkv.fedorafamily.net.Msg
+import dev.darkv.fedorafamily.net.PeerKid
+import dev.darkv.fedorafamily.net.ROLE_KID
+import dev.darkv.fedorafamily.net.ROLE_PARENT
+import dev.darkv.fedorafamily.net.ROLE_PENDING
+import dev.darkv.fedorafamily.net.ROLE_REMOVED
+import dev.darkv.fedorafamily.net.b64
+import dev.darkv.fedorafamily.net.iconParts
+import dev.darkv.fedorafamily.net.inviteKey
+import dev.darkv.fedorafamily.net.newId
+import dev.darkv.fedorafamily.net.newInviteCode
+import dev.darkv.fedorafamily.net.randomBytes
+import dev.darkv.fedorafamily.net.unb64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import java.io.File
+import java.io.OutputStream
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+
+private const val MAX_APK = 2L * 1024 * 1024 * 1024
+private val FILE_ID = Regex("[A-Za-z0-9_-]{6,40}")
+
+/** Which copy of the family a hub is. */
+enum class HubRole { ADMIN, PARENT, HOME }
+
+/** What a hub needs from the device it runs on: a phone, or the home server. */
+interface HubHost {
+    /** Where the hub keeps its files. */
+    val dir: File
+    /** Makes the hub findable on the local network. */
+    fun announce(port: Int) {}
+    /** Ways in besides TCP, such as Bluetooth on a phone. Runs on its own thread until the hub stops. */
+    fun listen(serve: (Link) -> Unit) {}
+    /** Tells the parent at this device about something a kid did. */
+    fun attention(title: String, text: String) {}
+    fun log(text: String) {}
+}
+
+/**
+ * The family hub. Each of the family's copies runs one: the admin's device, the other parent's device and the home
+ * hub. Each keeps a full copy of the family. Kids' devices connect to the home hub first and to a parent's device
+ * when it is out of reach; the copies pass their changes on to each other whenever they are connected.
+ *
+ * The connections this hub makes to other hubs are the subclass's ([PhoneHub] dials; the home hub only answers).
+ * They come in through [outgoingUp], [outgoingFrame] and [outgoingDown].
+ */
+abstract class Hub(protected val host: HubHost, val role: HubRole, private val tcpPort: Int = DEFAULT_PORT) {
+    private val dir = host.dir
+    private val logFile = JsonFile(File(dir, "oplog.json"), OpLog.serializer()) { OpLog() }
+    private val replica = Replica(loadLog())
+    /** What kids' devices reported: kept apart from the family, because it isn't a decision anyone made. */
+    private val softFile = JsonFile(File(dir, "kids.json"), MapSerializer(String.serializer(), PeerKid.serializer())) { emptyMap() }
+    @Volatile private var soft: Map<String, PeerKid> = softFile.load().mapValues { it.value.copy(online = false) }
+
+    /** Null while a copy that isn't the admin's has no family yet. */
+    val family = MutableStateFlow<Family?>(null)
+    /** The family's other copies this hub is in touch with, directly or through the home hub, by id. */
+    val connected = MutableStateFlow<Set<String>>(emptySet())
+    val apks = File(dir, "apks").apply { mkdirs() }
+    /** App icons from the kids' devices, by package. Kept apart from the family, which travels on every change. */
+    private val iconFile = JsonFile(File(dir, "icons.json"), MapSerializer(String.serializer(), String.serializer())) { emptyMap() }
+    val icons = MutableStateFlow(iconFile.load())
+    val port = MutableStateFlow(0)
+
+    protected val state get() = replica.state
+    val isAdmin get() = role == HubRole.ADMIN
+
+    /** This device's id in the family, "" while it has none. */
+    abstract val selfId: String
+
+    /** The ids of the family's copies, this one's among them. */
+    private fun replicas(f: Family = state) =
+        (listOf(f.adminId) + f.parents.map { it.id } + listOfNotNull(f.home?.id)).filter { it.isNotEmpty() }.toSet()
+
+    private fun others() = replicas() - selfId
+
+    private fun loadLog(): OpLog {
+        var log = logFile.load()
+        // Version 0.6 and earlier kept the family in family.json, with what the kids' devices reported in it.
+        val old = File(dir, "family.json")
+        if (role == HubRole.ADMIN && log.base.name.isEmpty() && log.ops.isEmpty() && old.exists()) {
+            val f = JsonFile(old, Family.serializer()) { Family() }.load()
+            log = OpLog(base = f.copy(kids = f.kids.map { it.copy(installed = emptyList(), status = null, online = false) }))
+            val s = f.kids.associate { it.id to PeerKid(it.status, it.installed, System.currentTimeMillis()) }
+            JsonFile(File(dir, "kids.json"), MapSerializer(String.serializer(), PeerKid.serializer())) { emptyMap() }.save(s)
+            logFile.save(log)
+            old.renameTo(File(dir, "family-0.6.json"))
+        }
+        if (role == HubRole.ADMIN && log.base.adminId.isEmpty()) {
+            log = log.copy(base = log.base.copy(adminId = newId()))
+            logFile.save(log)
+        }
+        return log
+    }
+
+    // ---- The family as shown and as changed
+
+    /** Whether the copy [id] is connected here, or to the home hub while this hub is. */
+    fun isConnected(id: String) = peers.any { it.id == id } || peers.any { id in it.online }
+
+    /** The family with what the kids' devices reported, and who is connected. */
+    private fun view(): Family? {
+        val f = state
+        if (role != HubRole.ADMIN && f.name.isEmpty()) return null
+        val s = soft
+        return f.copy(
+            kids = f.kids.map { k ->
+                val r = s[k.id]
+                k.copy(installed = r?.installed.orEmpty(), status = r?.status, online = kidOnline(k.id))
+            },
+            parents = f.parents.map { it.copy(online = isConnected(it.id)) },
+            home = f.home?.let { it.copy(online = isConnected(it.id)) },
+        )
+    }
+
+    private fun kidOnline(id: String, except: Session? = null) =
+        sessions.containsKey(id) || peers.any { it !== except && id in it.there }
+
+    private fun refresh() {
+        connected.value = others().filter(::isConnected).toSet()
+        family.value = view()
+    }
+
+    /** The name a change made on this device goes by. */
+    private val myName
+        get() = when (role) {
+            HubRole.ADMIN -> state.admin.ifBlank { "Admin" }
+            HubRole.PARENT -> state.parents.firstOrNull { it.id == selfId }?.name ?: "A parent"
+            HubRole.HOME -> state.home?.name ?: "Home hub"
+        }
+
+    /** A change made on this device, by a parent here. */
+    fun mutate(m: Mutation) = commit(resolve(m), myName)
+
+    /** Fills in what only this device knows, so that the change comes out the same on the other copies. */
+    private fun resolve(m: Mutation): Mutation = when (m) {
+        is Mutation.AddBonus -> m.pkg?.let { p -> m.copy(label = soft[m.kid]?.installed?.firstOrNull { it.pkg == p }?.label ?: p) } ?: m
+        is Mutation.GrantWish -> {
+            val pkg = state.kid(m.kid)?.wishes?.firstOrNull { it.id == m.wish }?.pkg.orEmpty()
+            m.copy(installed = soft[m.kid]?.installed?.any { it.pkg == pkg && pkg.isNotEmpty() } == true && m.play.isBlank())
+        }
+        is Mutation.CreateInvite -> m.copy(code = newInviteCode())
+        else -> m
+    }
+
+    @Synchronized
+    protected fun commit(m: Mutation, who: String) {
+        val self = selfId
+        if (self.isEmpty()) return
+        val before = state
+        val op = replica.local(self, who, m, System.currentTimeMillis(), LocalDate.now().toString())
+        if (others().isEmpty()) replica.compact(null, 0)
+        logFile.save(replica.log)
+        published(before)
+        for (p in peers) p.post { p.link.send(Msg.Ops(listOf(op), replica.log.clock)) }
+        cutRemoved()
+    }
+
+    /** Cuts off a copy that was removed, once it has been sent the change that says so. */
+    private fun cutRemoved() {
+        val f = state
+        if (f.name.isEmpty()) return
+        val keep = replicas(f)
+        for (p in peers) if (p.id.isNotEmpty() && p.id !in keep) p.post { p.link.close() }
+    }
+
+    /** After the family changed: tell everyone who needs to know. */
+    private fun published(before: Family) {
+        val now = state
+        refresh()
+        if (before.name.isNotEmpty()) attention(before, now)
+        for (s in sessions.values) if (now.kid(s.id) == null) s.link.close() else s.push(now)
+        // A device that was waiting reconnects when its line drops, and then hears the decision.
+        for ((id, link) in waiting) if (now.requests.none { it.id == id }) link.close()
+        val commands = { f: Family -> f.kids.flatMap { it.commands } }
+        if (commands(before) != commands(now)) {
+            sweepApks(now)
+            val have = files()
+            for (p in peers) p.post { p.link.send(Msg.Files(have)) }
+        }
+        if (role != HubRole.ADMIN && selfId in replicas(before) && selfId !in replicas(now)) {
+            forget() // removed by the admin
+            return
+        }
+        changed(before, now)
+    }
+
+    /** After the family changed, for the subclass. */
+    protected open fun changed(before: Family, now: Family) {}
+
+    /** Lets the parent here know what the kids asked for, whichever hub heard it. */
+    private fun attention(before: Family, now: Family) {
+        for (r in now.requests) if (before.requests.none { it.id == r.id })
+            host.attention("${r.name} wants to join", "Check the code ${r.code} on their device, then approve or reject.")
+        for (k in now.kids) {
+            val b = before.kid(k.id) ?: continue
+            for (a in k.appRequests) if (b.appRequests.none { it.pkg == a.pkg }) host.attention("${k.name} installed ${a.label}", "It stays blocked until you allow it.")
+            val t = k.timeRequest
+            if (t != null && t != b.timeRequest) host.attention("${k.name} asks for more time", "${t.minutes} more minutes today" + reasonText(t.reason).let { r -> if (r.isEmpty()) "." else ": $r." })
+            for (w in k.wishes) if (b.wishes.none { it.id == w.id }) host.attention("${k.name} asks for ${w.label}", "Allow it, or say not now.")
+            for (c in k.claims) if (b.claims.none { it.id == c.id }) now.chores.firstOrNull { it.id == c.chore }?.let { ch ->
+                host.attention("${k.name} did a task", "${ch.title}. Say yes to give ${ch.minutes} minutes.")
+            }
+        }
+    }
+
+    /** This copy was removed from the family, or never let in: start over. */
+    @Synchronized
+    fun forget() {
+        replica.adopt(Family(), emptyMap(), 0)
+        logFile.save(replica.log)
+        soft = emptyMap()
+        softFile.save(soft)
+        for (s in sessions.values) s.link.close()
+        for (s in peers) s.link.close()
+        forgotten()
+        refresh()
+    }
+
+    protected open fun forgotten() {}
+
+    private fun files() = apks.listFiles().orEmpty().filter { it.name.endsWith(".apk") }.map { it.name.removeSuffix(".apk") }
+
+    private fun sweepApks(f: Family) {
+        val wanted = f.kids.flatMap { it.commands }.map { it.fileId + ".apk" }.toSet()
+        val old = System.currentTimeMillis() - 3600_000
+        apks.listFiles()?.forEach { if (it.name !in wanted && (it.name.endsWith(".apk") || it.lastModified() < old)) it.delete() }
+    }
+
+    // ---- Connections
+
+    protected inner class Session(val link: Link, val id: String) {
+        private val out = Executors.newSingleThreadExecutor()
+        @Volatile var sentPolicy: KidPolicy? = null
+        var upload: OutputStream? = null
+        var uploadFile: File? = null
+        var uploaded = 0L
+        /** Files on their way to the other copy. */
+        val sending = ConcurrentHashMap.newKeySet<String>()
+        /** Kids' devices connected to the other copy, as it last said. */
+        val there: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        /** The family's copies connected to the other copy, as it last said. */
+        @Volatile var online: Set<String> = emptySet()
+
+        fun post(work: () -> Unit) {
+            try { out.execute { try { work() } catch (_: Exception) { link.close() } } } catch (_: Exception) {}
+        }
+
+        /** Sends a kid's device its rules when they changed. */
+        fun push(f: Family) = post {
+            f.kid(id)?.let {
+                val p = f.policyFor(it)
+                if (p != sentPolicy) { sentPolicy = p; link.send(Msg.Policy(p)) }
+            }
+        }
+
+        fun end() {
+            link.close()
+            out.shutdown()
+            try { upload?.close() } catch (_: Exception) {}
+            uploadFile?.delete()
+        }
+    }
+
+    private val sessions = ConcurrentHashMap<String, Session>()
+    private val peers = CopyOnWriteArrayList<Session>()
+    private val waiting = ConcurrentHashMap<String, Link>()
+
+    init {
+        family.value = view()
+    }
+
+    @Volatile private var running = false
+
+    open fun start() {
+        if (running) return
+        running = true
+        refresh()
+        thread("hub-tcp") { serveTcp() }
+        thread("hub-more") { host.listen(::serve) }
+        thread("hub-ping") {
+            var n = 0
+            while (running) {
+                Thread.sleep(15_000)
+                (sessions.values + peers).forEach { s -> s.post { s.link.send(Msg.Ping) } }
+                waiting.values.forEach { it.trySend(Msg.Ping) }
+                // Now and then, so each copy learns what the others have and can fold its log.
+                if (++n % 20 == 0) for (p in peers) sendSync(p)
+            }
+        }
+    }
+
+    protected fun thread(name: String, work: () -> Unit) = Thread(work, name).apply { isDaemon = true; start() }
+
+    private fun serveTcp() {
+        val s = try { ServerSocket(tcpPort) } catch (_: Exception) { ServerSocket(0) }
+        port.value = s.localPort
+        host.announce(s.localPort)
+        while (running) {
+            val c = try { s.accept() } catch (_: Exception) { break }
+            c.tcpNoDelay = true
+            c.soTimeout = 45_000
+            thread("hub-client") { serve(Link(c.getInputStream(), c.getOutputStream(), c, "Wi-Fi")) }
+        }
+    }
+
+    /** Whether [id] is one of the family's other copies, which may call this hub as such. */
+    protected open fun knowsReplica(id: String) = id in others()
+
+    /** The secrets the copy [id] may prove when it calls this hub. */
+    protected open fun replicaSecrets(id: String): List<ByteArray> {
+        val f = state
+        f.parents.firstOrNull { it.id == id }?.let { return listOf(unb64(it.secret)) }
+        // The admin's device calls the other parent's with that parent's secret.
+        if (id == f.adminId && role == HubRole.PARENT) f.parents.firstOrNull { it.id == selfId }?.let { return listOf(unb64(it.secret)) }
+        return emptyList()
+    }
+
+    /** A new home hub being paired with the admin's device. Only the home hub takes these. */
+    protected open fun pair(hs: HubHandshake, link: Link) = hs.refuse("mode")
+
+    protected fun serve(link: Link) {
+        try {
+            val hs = HubHandshake(link)
+            val id = hs.hello.id
+            val f = state
+            val now = System.currentTimeMillis()
+            val me = selfId
+            when (hs.hello.mode) {
+                MODE_INVITE -> {
+                    // The admin's invite, taken by the admin's device or the home hub. There is one other parent at most.
+                    if (role == HubRole.PARENT || f.name.isEmpty() || f.parents.isNotEmpty()) return hs.refuse("code")
+                    val invite = f.invites.firstOrNull { it.expires > now && hs.proves(inviteKey(it.code)) }
+                    if (invite == null) {
+                        commit(Mutation.InviteFailed(), myName)
+                        return hs.refuse("code")
+                    }
+                    val name = hs.auth.name.take(40).ifBlank { invite.name }.ifBlank { "Parent" }
+                    commit(Mutation.AddParent(id, name, hs.auth.device.take(60), b64(hs.newSecret), invite.code), myName)
+                    hs.accept(inviteKey(invite.code), ROLE_PARENT, me)
+                    runPeer(Session(link, id))
+                }
+                MODE_PAIR -> pair(hs, link)
+                MODE_JOIN -> {
+                    if (f.name.isEmpty() || f.requests.size >= 10) return hs.refuse("busy")
+                    if (f.kid(id) != null || id in replicas(f)) return hs.refuse("exists")
+                    val name = hs.auth.name.take(40).ifBlank { "Kid" }
+                    commit(Mutation.KidJoin(JoinRequest(id, name, hs.auth.device.take(60), b64(hs.newSecret), hs.code, now)), name)
+                    hs.accept(hs.newSecret, ROLE_PENDING, me)
+                    hold(id, link)
+                }
+                MODE_AUTH -> {
+                    if (id == me) return hs.refuse("self")
+                    val kid = f.kid(id)
+                    val request = f.requests.firstOrNull { it.id == id }
+                    val removed = f.removed.firstOrNull { it.id == id }
+                    val isPeer = knowsReplica(id)
+                    val secrets = listOfNotNull(kid?.secret, kid?.nextSecret?.takeIf { it.isNotEmpty() }, request?.secret, removed?.secret)
+                        .map(::unb64) + if (isPeer) replicaSecrets(id) else emptyList()
+                    if (secrets.isEmpty()) return hs.refuse("unknown")
+                    val secret = secrets.firstOrNull { hs.proves(it) } ?: return hs.refuse("auth")
+                    when {
+                        kid != null -> {
+                            // The device has moved on to its new secret.
+                            if (kid.nextSecret.isNotEmpty() && b64(secret) == kid.nextSecret) commit(Mutation.KidSecret(id), kid.name)
+                            hs.accept(secret, ROLE_KID, me)
+                            runKid(Session(link, id))
+                        }
+                        isPeer -> { hs.accept(secret, ROLE_PARENT, me); runPeer(Session(link, id)) }
+                        request != null -> { hs.accept(secret, ROLE_PENDING, me); hold(id, link) }
+                        else -> hs.accept(secret, ROLE_REMOVED, me)
+                    }
+                }
+                else -> hs.refuse("mode")
+            }
+        } catch (_: Exception) {
+        } finally {
+            link.close()
+        }
+    }
+
+    private fun hold(id: String, link: Link) {
+        waiting.put(id, link)?.close()
+        try {
+            while (true) link.read()
+        } finally {
+            waiting.remove(id, link)
+        }
+    }
+
+    @Synchronized
+    private fun addIcons(add: Map<String, String>) {
+        val fresh = add.filter { (pkg, png) -> pkg.length <= 255 && png.length <= ICON_MAX && icons.value[pkg] != png }
+        if (fresh.isEmpty()) return
+        icons.value = icons.value + fresh
+        iconFile.save(icons.value)
+        for (p in peers) sendIcons(p, fresh)
+    }
+
+    /** In parts, so that no frame gets too big. */
+    private fun sendIcons(s: Session, all: Map<String, String>) = s.post {
+        for (part in iconParts(all)) s.link.send(Msg.Icons(part))
+    }
+
+    // ---- Kids' devices
+
+    private fun runKid(s: Session) {
+        sessions.put(s.id, s)?.link?.close()
+        try {
+            kidChanged(s.id) { it }
+            s.push(state)
+            rekey(s)
+            while (true) {
+                val frame = s.link.read()
+                frame.msg?.let { fromKid(s, it) }
+            }
+        } finally {
+            s.end()
+            if (sessions.remove(s.id, s)) kidChanged(s.id) { it }
+        }
+    }
+
+    /** After a parent or the home hub was removed, the kid's device gets a new secret, from its next connection on. */
+    private fun rekey(s: Session) {
+        val k = state.kid(s.id) ?: return
+        if (!k.rekey) return
+        if (k.nextSecret.isEmpty()) commit(Mutation.KidNextSecret(k.id, b64(randomBytes(32))), k.name)
+        val secret = state.kid(s.id)?.nextSecret.orEmpty()
+        if (secret.isNotEmpty()) s.post { s.link.send(Msg.Rekey(secret)) }
+    }
+
+    /** What the copy at [target] should hear about kid [id]: online means connected here or at another copy. */
+    private fun kidFor(target: Session, id: String) = soft[id]?.copy(online = kidOnline(id, except = target))
+
+    private fun tellKid(id: String, except: Session? = null) {
+        for (p in peers) if (p !== except) kidFor(p, id)?.let { k -> p.post { p.link.send(Msg.KidState(id, k)) } }
+    }
+
+    /** Changes what a kid's device reported, and tells the other copies. */
+    @Synchronized
+    private fun kidChanged(id: String, change: (PeerKid) -> PeerKid) {
+        val old = soft[id] ?: PeerKid()
+        val new = change(old).copy(online = sessions.containsKey(id))
+        if (new != old) {
+            soft = soft + (id to new)
+            softFile.save(soft)
+        }
+        tellKid(id)
+        refresh()
+    }
+
+    private fun fromKid(s: Session, m: Msg) {
+        val now = System.currentTimeMillis()
+        val name = state.kid(s.id)?.name ?: "Kid"
+        when (m) {
+            is Msg.Inventory -> {
+                kidChanged(s.id) { it.copy(installed = m.apps.take(2000), installedAt = now) }
+                val missing = m.apps.map { it.pkg }.filter { it !in icons.value }.take(500)
+                if (missing.isNotEmpty()) s.post { s.link.send(Msg.WantIcons(missing)) }
+            }
+            // App icons, and the kid's own picture filed under its id. A kid's device can't set another kid's picture.
+            is Msg.Icons -> addIcons(m.icons.filterKeys { !it.startsWith("kid:") } +
+                listOfNotNull(m.icons[KID_PICTURE_SELF]?.let { kidPictureKey(s.id) to it }))
+            is Msg.Status -> kidChanged(s.id) { it.copy(status = m.status.copy(at = now)) }
+            is Msg.Installed -> commit(Mutation.KidInstalled(s.id, m.app), name)
+            is Msg.AskTime -> commit(Mutation.KidAskTime(s.id, m.minutes, m.reason), name)
+            is Msg.DidChore -> commit(Mutation.KidDidChore(s.id, m.chore), name)
+            is Msg.WentOffline -> if (m.to > m.from) commit(Mutation.KidWentOffline(s.id, m.from, m.to), name)
+            is Msg.AskApp -> commit(Mutation.KidAskApp(s.id, m.label, m.pkg), name)
+            is Msg.CommandResult -> if (state.kid(s.id)?.commands?.any { it.id == m.id } == true)
+                commit(Mutation.KidResult(s.id, m.id, m.ok, m.pkg, m.text.take(200)), name)
+            is Msg.FileGet -> if (FILE_ID.matches(m.id)) thread("hub-file") { sendFile(s, m.id) }
+            else -> {}
+        }
+    }
+
+    private fun sendFile(s: Session, id: String) {
+        val f = File(apks, "$id.apk")
+        try {
+            // Not here (yet): the device tries again later, maybe at another hub.
+            if (!f.exists()) { s.link.send(Msg.FileEnd(id, false)); return }
+            s.link.send(Msg.FileBegin(id, f.length()))
+            val buf = ByteArray(CHUNK)
+            f.inputStream().use { input ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (n > 0) s.link.sendChunk(buf, n)
+                }
+            }
+            s.link.send(Msg.FileEnd(id, true))
+        } catch (_: Exception) {
+            s.link.close()
+        }
+    }
+
+    // ---- The family's other copies
+
+    private val outgoing = ConcurrentHashMap<Link, Session>()
+
+    /** A connection this hub made to the copy [id] is up. */
+    fun outgoingUp(link: Link, id: String) {
+        val s = Session(link, id)
+        outgoing[link] = s
+        runPeerStart(s)
+    }
+
+    fun outgoingFrame(link: Link, frame: Frame) {
+        outgoing[link]?.let { fromPeer(it, frame) }
+    }
+
+    fun outgoingDown(link: Link) {
+        outgoing.remove(link)?.let { endPeer(it) }
+    }
+
+    /** A copy that connected here: runs until the connection drops. */
+    protected fun runPeer(s: Session) {
+        runPeerStart(s)
+        try {
+            while (true) fromPeer(s, s.link.read())
+        } finally {
+            endPeer(s)
+        }
+    }
+
+    private fun sendSync(s: Session, fresh: Boolean = false) {
+        val msg = synchronized(this) { Msg.Sync(replica.vv, replica.log.clock, fresh, replica.log.marks - s.id) }
+        s.post { s.link.send(msg) }
+    }
+
+    private fun runPeerStart(s: Session) {
+        peers.add(s)
+        peersChanged()
+        sendSync(s, fresh = state.name.isEmpty())
+        val have = files()
+        s.post {
+            for (id in soft.keys) kidFor(s, id)?.let { s.link.send(Msg.KidState(id, it)) }
+            s.link.send(Msg.Files(have))
+        }
+        sendIcons(s, icons.value)
+    }
+
+    private fun endPeer(s: Session) {
+        s.end()
+        if (peers.remove(s)) peersChanged()
+    }
+
+    /** Who is connected here changed: the other copies hear it, and the kids it reaches. */
+    private fun peersChanged() {
+        val ids = peers.map { it.id }.filter { it.isNotEmpty() }.distinct()
+        for (p in peers) p.post { p.link.send(Msg.Online(ids - p.id)) }
+        refresh()
+    }
+
+    private fun fromPeer(s: Session, frame: Frame) {
+        frame.chunk?.let { receiveChunk(s, it) }
+        when (val m = frame.msg) {
+            is Msg.Sync -> synchronized(this) {
+                replica.seen(m.clock)
+                if (s.id.isNotEmpty()) replica.note(s.id, Mark(m.vv, m.clock))
+                for ((id, mark) in m.marks) if (id != selfId) replica.note(id, mark)
+                val ops = if (m.fresh) null else replica.missing(m.vv)
+                if (ops == null) {
+                    // The other side is new, or misses changes that are only in this side's starting point now.
+                    if (state.name.isNotEmpty()) {
+                        val snap = Msg.Snapshot(state, replica.vv, replica.log.clock)
+                        s.post { s.link.send(snap) }
+                    }
+                } else if (ops.isNotEmpty()) {
+                    val clock = replica.log.clock
+                    s.post { for (part in ops.chunked(100)) s.link.send(Msg.Ops(part, clock)) }
+                }
+                replica.compactFor(others())
+                logFile.save(replica.log)
+            }
+            is Msg.Ops -> synchronized(this) {
+                val before = state
+                replica.seen(m.clock)
+                val fresh = replica.merge(m.ops)
+                if (fresh.isNotEmpty()) {
+                    logFile.save(replica.log)
+                    published(before)
+                    // Passed on, so a change reaches every copy through the home hub.
+                    val clock = replica.log.clock
+                    for (p in peers) if (p !== s) p.post { p.link.send(Msg.Ops(fresh, clock)) }
+                    cutRemoved()
+                }
+                sendSync(s)
+            }
+            is Msg.Snapshot -> synchronized(this) {
+                // A copy takes the family whole only while it has none yet; the admin's always has one.
+                if (role == HubRole.ADMIN || state.name.isNotEmpty()) return
+                val before = state
+                replica.adopt(m.family, m.vv, m.clock)
+                logFile.save(replica.log)
+                published(before)
+                sendSync(s)
+            }
+            is Msg.Online -> {
+                s.online = m.ids.toSet()
+                refresh()
+            }
+            is Msg.KidState -> synchronized(this) {
+                val mine = soft[m.kid]
+                val k = m.state
+                val wasThere = m.kid in s.there
+                if (k.online) s.there.add(m.kid) else s.there.remove(m.kid)
+                // Whichever report is newer wins, for the rules' count and for the list of apps each.
+                val status = listOfNotNull(mine?.status, k.status).maxByOrNull { it.at }
+                val newer = (k.installedAt > (mine?.installedAt ?: 0))
+                val merged = PeerKid(
+                    status, if (newer) k.installed else mine?.installed.orEmpty(),
+                    if (newer) k.installedAt else mine?.installedAt ?: 0, sessions.containsKey(m.kid),
+                )
+                if (merged != mine) { soft = soft + (m.kid to merged); softFile.save(soft) }
+                if (merged != mine || wasThere != k.online) tellKid(m.kid, except = s)
+                refresh()
+            }
+            is Msg.Icons -> addIcons(m.icons)
+            is Msg.Files -> {
+                val wanted = state.kids.flatMap { it.commands }.map { it.fileId }.filter { it.isNotEmpty() }.toSet()
+                for (id in files()) if (id in wanted && id !in m.have && s.sending.add(id)) thread("hub-file") {
+                    try { sendFile(s, id) } finally { s.sending.remove(id) }
+                }
+            }
+            is Msg.FileBegin -> if (FILE_ID.matches(m.id) && m.size in 1..MAX_APK) {
+                try { s.upload?.close() } catch (_: Exception) {}
+                s.uploadFile?.delete()
+                s.uploadFile = File(apks, "${m.id}.part").also { s.upload = it.outputStream().buffered() }
+                s.uploaded = 0
+            }
+            is Msg.FileEnd -> {
+                val part = s.uploadFile
+                try { s.upload?.close() } catch (_: Exception) {}
+                s.upload = null
+                s.uploadFile = null
+                if (m.ok && part != null && part.name == "${m.id}.part" && part.renameTo(File(apks, "${m.id}.apk"))) {
+                    // Kids' devices that couldn't get the file here before hear about the install again.
+                    for (k in sessions.values) { k.sentPolicy = null; k.push(state) }
+                } else part?.delete()
+            }
+            else -> {}
+        }
+    }
+
+    private fun receiveChunk(s: Session, data: ByteArray) {
+        val out = s.upload ?: return
+        s.uploaded += data.size
+        if (s.uploaded > MAX_APK) throw java.io.IOException("Too big")
+        out.write(data)
+    }
+
+    /**
+     * This device's addresses on the local network, for typing into another device by hand: Wi-Fi, Ethernet and
+     * hotspot only. Mobile data, VPN and container addresses can't be reached from the family's other devices.
+     */
+    open fun addresses(): List<String> = try {
+        val far = listOf(
+            "rmnet", "ccmni", "pdp", "ppp", "tun", "ipsec", "dummy", "v4-", "clat", "radio", "seth",
+            "docker", "br-", "veth", "virbr", "cni", "flannel", "tailscale", "zt", "wg",
+        )
+        NetworkInterface.getNetworkInterfaces().toList()
+            .filter { i -> i.isUp && !i.isLoopback && !i.isPointToPoint && far.none { i.name.startsWith(it) } }
+            .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().map { it.hostAddress ?: "" }
+            .filter { it.isNotEmpty() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}

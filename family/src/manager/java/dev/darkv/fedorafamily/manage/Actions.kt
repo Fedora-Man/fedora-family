@@ -1,0 +1,51 @@
+package dev.darkv.fedorafamily.manage
+
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.staticCompositionLocalOf
+import dev.darkv.fedorafamily.model.Kid
+import dev.darkv.fedorafamily.model.Mutation
+import dev.darkv.fedorafamily.model.minutesText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * The one-tap actions on a kid, each confirmed by a message with Undo, since a stray tap on a list is easy. Bonus time
+ * goes out only once the chance to undo it has passed, because a kid's device may use it at once. A lock goes out at
+ * once, and Undo unlocks again.
+ */
+class Actions(private val c: Controller, private val snack: SnackbarHostState, private val scope: CoroutineScope) {
+    private val handler = Handler(Looper.getMainLooper())
+
+    fun bonus(kid: Kid, minutes: Int) {
+        val give = Runnable { c.send(Mutation.AddBonus(kid.id, minutes)) }
+        handler.postDelayed(give, UNDO_MS)
+        show("Giving ${kid.name} ${minutesText(minutes)} more") {
+            handler.removeCallbacks(give)
+            show("Didn't give the time", null)
+        }
+    }
+
+    fun lock(kid: Kid, locked: Boolean) {
+        c.send(Mutation.SetLocked(kid.id, locked))
+        show(if (locked) "Locked ${kid.name}'s device" else "Unlocked ${kid.name}'s device") { c.send(Mutation.SetLocked(kid.id, !locked)) }
+    }
+
+    private fun show(text: String, undo: (() -> Unit)?) {
+        scope.launch {
+            snack.currentSnackbarData?.dismiss()
+            val r = snack.showSnackbar(text, if (undo != null) "Undo" else null, duration = SnackbarDuration.Short)
+            if (r == SnackbarResult.ActionPerformed) undo?.invoke()
+        }
+    }
+
+    companion object {
+        /** A little longer than a short message shows, so Undo works for as long as it's on screen. */
+        const val UNDO_MS = 5_000L
+    }
+}
+
+val LocalActions = staticCompositionLocalOf<Actions> { error("No Actions here") }

@@ -1,0 +1,17 @@
+# Fedora Family home hub on the NAS. In this folder:  sudo docker compose up -d --build
+# Then open http://<nas address>:47616 for the pairing code, and in Family Admin tap Add a home hub.
+services:
+  fedora-family-hub:
+    build: .
+    image: fedora-family-hub
+    container_name: fedora-family-hub
+    restart: unless-stopped
+    # The host's network, so the kids' devices find it over mDNS, as they find a parent's phone.
+    network_mode: host
+    environment:
+      # The hub's day starts at midnight here, as on the kids' devices.
+      TZ: Etc/UTC       # your time zone, such as Europe/London
+      # When the NAS has several addresses, the one(s) to announce on, comma-separated:
+      # HUB_ADDRESS: 192.168.1.10
+    volumes:
+      - ./data:/data

@@ -1,0 +1,604 @@
+package dev.darkv.fedorafamily.manage
+
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import dev.darkv.fedorafamily.ui.KidPicture
+import dev.darkv.fedorafamily.net.kidPictureKey
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.darkv.fedorafamily.model.AppMode
+import dev.darkv.fedorafamily.model.AppRule
+import dev.darkv.fedorafamily.model.Family
+import dev.darkv.fedorafamily.model.AppWish
+import dev.darkv.fedorafamily.model.Kid
+import dev.darkv.fedorafamily.model.Mutation
+import dev.darkv.fedorafamily.model.dayIndex
+import dev.darkv.fedorafamily.model.daysFor
+import dev.darkv.fedorafamily.model.minutesText
+import dev.darkv.fedorafamily.model.reasonText
+import dev.darkv.fedorafamily.net.Conn
+import dev.darkv.fedorafamily.net.cleanCode
+import dev.darkv.fedorafamily.ui.connText
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import dev.darkv.fedorafamily.ui.Dim
+import dev.darkv.fedorafamily.ui.Initial
+import dev.darkv.fedorafamily.ui.Panel
+import dev.darkv.fedorafamily.ui.SectionTitle
+import dev.darkv.fedorafamily.ui.Warn
+import dev.darkv.fedorafamily.ui.duration
+import java.time.LocalDate
+
+/** Where the user is: "" for home, "apps" for the family's app rules, or a kid's id. */
+@Composable
+fun ManagerApp(c: Controller) {
+    val family by c.family.collectAsStateWithLifecycle()
+    val link by c.link.collectAsStateWithLifecycle()
+    val note by c.note.collectAsStateWithLifecycle()
+    var page by rememberSaveable { mutableStateOf("") }
+    val f = family
+    val snack = remember { androidx.compose.material3.SnackbarHostState() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val actions = remember(c) { Actions(c, snack, scope) }
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalActions provides actions) {
+        Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 640.dp)) {
+                if (f == null) {
+                    Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Dim(link.ifEmpty { "Looking for the family hub…" }, Modifier.padding(24.dp), TextAlign.Center)
+                    }
+                } else {
+                    val kid = f.kid(page)
+                    BackHandler(page.isNotEmpty()) { page = "" }
+                    when {
+                        kid != null -> KidPage(c, f, kid, note) { page = "" }
+                        page == "apps" -> FamilyAppsPage(c, f) { page = "" }
+                        page == "time" -> FamilyTimePage(c, f) { page = "" }
+                        page == "chores" -> ChoresPage(c, f) { page = "" }
+                        page == "family" -> FamilyPage(c, f) { page = "" }
+                        else -> Home(c, f, link, note) { page = it }
+                    }
+                }
+                androidx.compose.material3.SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+            }
+        }
+        }
+    }
+}
+
+/** A request's first line, with the kid's picture so the list reads at a glance. */
+@Composable
+private fun Asker(k: Kid, icons: Map<String, String>, title: String, sub: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        KidPicture(k.name, icons[kidPictureKey(k.id)], 40)
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+            if (sub.isNotEmpty()) Dim(sub)
+        }
+    }
+}
+
+/** "just now", "5 min ago", "2 h ago", "yesterday", or "" for no time. */
+fun agoText(at: Long): String {
+    if (at <= 0) return ""
+    val m = (System.currentTimeMillis() - at) / 60_000
+    return when {
+        m < 1 -> "just now"
+        m < 60 -> "$m min ago"
+        m < 24 * 60 -> "${m / 60} h ago"
+        m < 48 * 60 -> "yesterday"
+        else -> "${m / (24 * 60)} days ago"
+    }
+}
+
+/**
+ * A device as people know it: "Samsung Galaxy Tab (SM-X230)" rather than "samsung SM-X230". Android only tells the
+ * maker and the model number, so a model it doesn't recognise keeps its number, with the maker's name tidied up.
+ */
+fun deviceName(raw: String): String {
+    val t = raw.trim()
+    if (t.isEmpty()) return ""
+    val maker = t.substringBefore(' ').lowercase()
+    val model = t.substringAfter(' ', "").trim()
+    if (model.startsWith("sdk_gphone") || model.startsWith("sdk_google")) return "Android emulator"
+    val brand = when (maker) {
+        "samsung" -> "Samsung"; "honor" -> "Honor"; "huawei" -> "Huawei"; "google" -> "Google"; "xiaomi" -> "Xiaomi"
+        "lenovo" -> "Lenovo"; "oneplus" -> "OnePlus"; "motorola" -> "Motorola"; "oppo" -> "OPPO"; "realme" -> "realme"
+        else -> maker.replaceFirstChar { it.uppercase() }
+    }
+    if (model.isEmpty()) return brand
+    if (maker == "samsung") {
+        val kind = when {
+            model.startsWith("SM-X") || model.startsWith("SM-T") || model.startsWith("SM-P") -> "Galaxy Tab"
+            model.startsWith("SM-S") || model.startsWith("SM-G") || model.startsWith("SM-A") || model.startsWith("SM-N") || model.startsWith("SM-F") || model.startsWith("SM-M") -> "Galaxy phone"
+            else -> null
+        }
+        if (kind != null) return "Samsung $kind ($model)"
+    }
+    // Models that already start with the maker's name ("Pixel 8" is fine, "Lenovo TB-X606F" too).
+    return if (model.lowercase().startsWith(maker)) model else "$brand $model"
+}
+
+/** One line about how a kid's device is doing right now. */
+fun statusLine(f: Family, kid: Kid): String {
+    val s = kid.status ?: return if (kid.online) "Connected" else "Hasn't connected yet"
+    val today = LocalDate.now()
+    val used = if (s.day == today.toString()) s.usedSec else 0
+    val limit = f.daysFor(kid).getOrNull(dayIndex(today))?.limitMin ?: -1
+    val usedText = "Used ${duration(used)}" + if (limit >= 0) " of ${minutesText(limit + s.bonusMin)}" else " today"
+    val state = when {
+        kid.locked -> "Locked by a parent"
+        !s.locked -> usedText
+        s.reason == "LIMIT" -> "Locked · time is up ($usedText)"
+        s.reason == "SCHEDULE" -> "Locked · outside its hours"
+        s.reason == "NO_TIME_TODAY" -> "Locked · no screen time today"
+        s.reason == "OFFLINE" -> "Locked · out of touch too long"
+        s.reason == "BREAK" -> "On a break · $usedText"
+        else -> "Locked"
+    }
+    if (kid.online) return state
+    // When it was last heard from tells "asleep a few minutes" apart from "gone since yesterday".
+    val ago = (System.currentTimeMillis() - s.at) / 60_000
+    val seen = when {
+        s.at <= 0 -> ""
+        ago < 1 -> " · last seen just now"
+        ago < 60 -> " · last seen $ago min ago"
+        ago < 24 * 60 -> " · last seen ${ago / 60} h ago"
+        else -> " · last seen ${ago / (24 * 60)} days ago"
+    }
+    return "$state · out of reach$seen"
+}
+
+@Composable
+private fun Home(c: Controller, f: Family, link: String, note: String, open: (String) -> Unit) {
+    val icons by c.icons.collectAsStateWithLifecycle()
+    val act = LocalActions.current
+    var details by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Column(Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp)) {
+                Text(f.name.ifEmpty { "Family" }, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                ConnectionChip(f, link) { details = true }
+                if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+            }
+        }
+
+        if (f.requests.isNotEmpty()) {
+            item { SectionTitle("Wants to join") }
+            items(f.requests, key = { "r" + it.id }) { r ->
+                Panel {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Initial(r.name)
+                        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                            Text(r.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                            Dim(deviceName(r.device))
+                        }
+                        Text(r.code.chunked(3).joinToString(" "), fontFamily = FontFamily.Monospace, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Dim("Approve only if their device shows the same code.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({ c.send(Mutation.Approve(r.id, r.name)) }) { Text("Approve") }
+                        OutlinedButton({ c.send(Mutation.Reject(r.id)) }) { Text("Reject") }
+                    }
+                }
+            }
+        }
+
+        val asking = f.kids.filter { it.timeRequest != null }
+        if (asking.isNotEmpty()) {
+            item { SectionTitle("Asking for more time") }
+            items(asking, key = { "t" + it.id }) { k ->
+                val minutes = k.timeRequest!!.minutes
+                Panel {
+                    val why = reasonText(k.timeRequest!!.reason).replaceFirstChar { ch -> ch.uppercase() }
+                    Asker(k, icons, "${k.name} asks for ${minutesText(minutes)} more", listOf(why, agoText(k.timeRequest!!.at)).filter { it.isNotEmpty() }.joinToString(" · "))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({ c.send(Mutation.AddBonus(k.id, minutes)) }) { Text("Give ${minutesText(minutes)}") }
+                        OutlinedButton({ c.send(Mutation.DismissTimeRequest(k.id)) }) { Text("Not now") }
+                    }
+                }
+            }
+        }
+
+
+        val wishes = f.kids.flatMap { k -> k.wishes.map { k to it } }
+        if (wishes.isNotEmpty()) {
+            item { SectionTitle("Asking for an app") }
+            items(wishes, key = { "w" + it.first.id + it.second.id }) { (k, w) ->
+                Panel {
+                    Asker(k, icons, "${k.name} asks for ${w.label}", agoText(w.at))
+                    val there = k.installed.any { it.pkg == w.pkg }
+                    Dim(if (there) "It's on their device and blocked. Yes allows it." else "Yes allows it and opens it in Google Play on their device to install.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({ c.send(Mutation.GrantWish(k.id, w.id)) }) { Text("Allow") }
+                        OutlinedButton({ c.send(Mutation.DenyWish(k.id, w.id)) }) { Text("Not now") }
+                    }
+                }
+            }
+        }
+
+        val claims = f.kids.flatMap { k -> k.claims.mapNotNull { cl -> f.chores.firstOrNull { it.id == cl.chore }?.let { Triple(k, cl, it) } } }
+        if (claims.isNotEmpty()) {
+            item { SectionTitle("Did a task") }
+            items(claims, key = { "c" + it.second.id }) { (k, cl, ch) ->
+                Panel {
+                    Asker(k, icons, "${k.name}: ${ch.emoji} ${ch.title}", agoText(cl.at))
+                    Dim("Say yes to give ${minutesText(ch.minutes)} today.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({ c.send(Mutation.AnswerClaim(k.id, cl.id, true)) }) { Text("Yes, +${minutesText(ch.minutes)}") }
+                        OutlinedButton({ c.send(Mutation.AnswerClaim(k.id, cl.id, false)) }) { Text("Not yet") }
+                    }
+                }
+            }
+        }
+
+        val installed = f.kids.flatMap { k -> k.appRequests.map { k to it } }
+        if (installed.isNotEmpty()) {
+            item { SectionTitle("Installed by a kid") }
+            items(installed, key = { "i" + it.first.id + it.second.pkg }) { (k, app) ->
+                Panel {
+                    Asker(k, icons, "${k.name} installed ${app.label}", "")
+                    Dim("It stays blocked until you allow it.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({ c.send(Mutation.SetKidApp(k.id, app.pkg, AppRule(AppMode.ALLOWED))) }) { Text("Allow") }
+                        OutlinedButton({ c.send(Mutation.DismissAppRequest(k.id, app.pkg)) }) { Text("Keep blocked") }
+                        TextButton({ c.send(Mutation.Uninstall(k.id, app.pkg, app.label)) }) { Text("Uninstall", color = Warn) }
+                    }
+                }
+            }
+        }
+
+        item { SectionTitle("Kids") }
+        if (f.kids.isEmpty()) item {
+            Panel { Dim("No kids yet. Install Family Kids on a kid's device, open it and tap Ask to join. The request shows up here to approve.") }
+        }
+        items(f.kids, key = { "k" + it.id }) { k ->
+            Panel(Modifier.clickable { open(k.id) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    KidPicture(k.name, icons[kidPictureKey(k.id)], 46)
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text(k.name, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                        Dim(statusLine(f, k))
+                    }
+                    Text("›", Modifier.padding(start = 8.dp).clearAndSetSemantics {}, fontSize = 26.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Tighter than usual and never wrapping, so the three fit on one line on a narrow phone; with large
+                    // text they move to a second line instead.
+                    val tight = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    FilledTonalButton({ act.bonus(k, 15) }, contentPadding = tight) { Text("+15 min", maxLines = 1, softWrap = false) }
+                    FilledTonalButton({ act.bonus(k, 30) }, contentPadding = tight) { Text("+30 min", maxLines = 1, softWrap = false) }
+                    OutlinedButton({ act.lock(k, !k.locked) }, contentPadding = tight) {
+                        Text(if (k.locked) "Unlock" else "Lock now", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+        item { SectionTitle("Rules for all kids") }
+        item { AllKids("Apps for all kids", "Which apps every kid can use, unless a kid has their own rule.") { open("apps") } }
+        item { AllKids("Time for all kids", "Hours, daily time and breaks, unless a kid has their own.") { open("time") } }
+        item {
+            AllKids(
+                "Tasks to earn time",
+                if (f.chores.isEmpty()) "Kids say they did a task, you say yes, they get the minutes." else f.chores.joinToString { it.emoji + " " + it.title },
+            ) { open("chores") }
+        }
+
+        item { SectionTitle("Family") }
+        item {
+            val now = System.currentTimeMillis()
+            AllKids(
+                "Parents and home hub",
+                when {
+                    c.admin && f.parents.isEmpty() && f.invites.none { it.expires > now } -> "Invite the other parent" + if (f.home == null) ", add a home hub" else ""
+                    else -> (listOf(f.admin.ifEmpty { "Admin" }) + f.parents.map { it.name }).joinToString(" and ") +
+                        if (f.home != null) " · home hub" else ""
+                },
+            ) { open("family") }
+        }
+        item { Spacer(Modifier.padding(12.dp)) }
+    }
+
+    if (details) AlertDialog(
+        onDismissRequest = { details = false },
+        title = { Text("Connection") },
+        text = { Text(link.ifEmpty { "Looking for the family's devices…" }) },
+        confirmButton = { TextButton({ details = false }) { Text("OK") } },
+    )
+}
+
+/**
+ * How this phone is connected, at a glance: all well, or what is out of reach. The details (addresses to type into a
+ * device that can't find the hub) are a tap away.
+ */
+@Composable
+private fun ConnectionChip(f: Family, link: String, onClick: () -> Unit) {
+    val h = f.home
+    val (text, ok) = when {
+        h != null && h.online -> "✓ Connected through the home hub" to true
+        h != null -> "⚠ Home hub out of reach · tap for details" to false
+        else -> "✓ This phone is the family's hub · tap for its address" to true
+    }
+    androidx.compose.material3.AssistChip(
+        onClick, { Text(text, fontSize = 13.sp) }, Modifier.padding(top = 6.dp),
+        colors = androidx.compose.material3.AssistChipDefaults.assistChipColors(
+            labelColor = if (ok) MaterialTheme.colorScheme.onSurfaceVariant else Warn,
+        ),
+    )
+}
+
+/** The parents, the home hub, and the family's name: set up once, rarely changed. */
+@Composable
+fun FamilyPage(c: Controller, f: Family, onBack: () -> Unit) {
+    var inviting by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var removeParent by remember { mutableStateOf<String?>(null) }
+    LazyColumn(
+        Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item { PageHeader("Family", f.name, onBack) }
+        if (f.home != null || c.admin) {
+            item { SectionTitle("Home hub") }
+            item { HomeHubPanel(c, f) }
+        }
+
+        item { SectionTitle("Parents") }
+        item {
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Initial(f.admin.ifEmpty { "Admin" })
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(f.admin.ifEmpty { "Admin" }, fontWeight = FontWeight.SemiBold)
+                        Dim("Admin")
+                    }
+                }
+                for (p in f.parents) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Initial(p.name)
+                        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                            Text(p.name, fontWeight = FontWeight.SemiBold)
+                            Dim(deviceName(p.device) + if (p.online) " · connected" else "")
+                        }
+                        if (c.admin) TextButton({ removeParent = p.id }) { Text("Remove") }
+                    }
+                }
+                val now = System.currentTimeMillis()
+                for (i in f.invites.filter { it.expires > now }) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(i.code.chunked(4).joinToString(" "), fontFamily = FontFamily.Monospace, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Dim("Invite for ${i.name.ifEmpty { "a parent" }}. Type it into Family Parents on their phone within ${((i.expires - now) / 60_000 + 1)} min.")
+                        }
+                        TextButton({ c.send(Mutation.RevokeInvite(i.code)) }) { Text("Cancel") }
+                    }
+                }
+                // Two parents: the admin and one more.
+                if (c.admin && f.parents.isEmpty() && f.invites.none { it.expires > now }) {
+                    FilledTonalButton({ inviting = true }) { Text("Invite the other parent") }
+                    Dim(
+                        if (f.home != null) "They join at the home hub, so your device doesn't have to be around. Their device gets its own copy of the family, and either of you can control the kids."
+                        else "Their device gets its own copy of the family, and either of you can control the kids without the other's device. Your devices share changes whenever they reach each other.",
+                    )
+                }
+            }
+        }
+        if (c.admin) item {
+            Panel(Modifier.clickable { renaming = true }) {
+                Text("Family name and your name", fontWeight = FontWeight.SemiBold)
+                Dim("${f.name} · ${f.admin}")
+            }
+        }
+        item { Spacer(Modifier.padding(12.dp)) }
+    }
+
+    if (inviting) NameDialog("Invite the other parent", "Their name", "", "Create invite", { inviting = false }) {
+        c.send(Mutation.CreateInvite(it)); inviting = false
+    }
+    if (renaming) FamilySetup(f, "Save", { renaming = false }) { name, admin ->
+        c.send(Mutation.RenameFamily(name, admin)); renaming = false
+    }
+    removeParent?.let { id ->
+        val p = f.parents.firstOrNull { it.id == id }
+        AlertDialog(
+            onDismissRequest = { removeParent = null },
+            title = { Text("Remove ${p?.name}?") },
+            text = { Text("Their device can no longer see or change anything. Each kid's device gets a new secret the next time it connects to this device, and from then on the removed device can't reach it either.") },
+            confirmButton = { TextButton({ c.send(Mutation.RemoveParent(id)); removeParent = null }) { Text("Remove", color = Warn) } },
+            dismissButton = { TextButton({ removeParent = null }) { Text("Keep") } },
+        )
+    }
+}
+
+/**
+ * The home hub: always on at home, so the kids' devices are never out of reach while the parents are out. The admin
+ * pairs one here; while it is out of reach the parents' devices are the hubs, as without one.
+ */
+@Composable
+private fun HomeHubPanel(c: Controller, f: Family) {
+    val conn by c.homeConn.collectAsStateWithLifecycle()
+    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    val h = f.home
+    Panel {
+        if (h == null) {
+            Text("Add a home hub", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+            Dim("A home hub runs on a computer that is always on at home, such as a NAS. Kids' devices and both parents' devices connect to it, so the kids' devices stay in reach when you're out. Your devices take over while it is off.")
+            val text = connText(conn, "the home hub")
+            if (text.isNotEmpty() && conn !is Conn.Idle) Text(text, color = if (conn is Conn.Failed) Warn else MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+            FilledTonalButton({ adding = true }) { Text("Add a home hub") }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(h.name, fontWeight = FontWeight.SemiBold)
+                    Dim(
+                        if (h.online) "Connected" + h.addresses.firstOrNull()?.let { " · $it" }.orEmpty()
+                        else "Out of reach. The parents' devices are the hubs until it's back.",
+                    )
+                }
+                if (c.admin) TextButton({ editing = true }) { Text("Addresses") }
+            }
+            if (c.admin) TextButton({ removing = true }) { Text("Remove the home hub", color = Warn) }
+        }
+    }
+    if (adding) {
+        var address by remember { mutableStateOf("") }
+        var code by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { adding = false },
+            title = { Text("Add a home hub") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Open the home hub's page (port 47616) or its log. Type its address and the code it shows.")
+                    OutlinedTextField(
+                        address, { address = it.trim() }, label = { Text("Address, such as 192.168.1.10") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                    OutlinedTextField(
+                        code, { code = cleanCode(it).take(8) }, label = { Text("Code") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
+                    )
+                }
+            },
+            confirmButton = { TextButton({ c.pairHome(address, code); adding = false }, enabled = address.isNotEmpty() && code.length == 8) { Text("Pair") } },
+            dismissButton = { TextButton({ adding = false }) { Text("Cancel") } },
+        )
+    }
+    if (editing && h != null) {
+        var list by remember { mutableStateOf(h.addresses.joinToString(", ")) }
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Home hub addresses") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Where the devices look for it, first one first, separated by commas. Add a Tailscale address to reach it from your phone when you're out.")
+                    OutlinedTextField(list, { list = it }, singleLine = false)
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    c.send(Mutation.SetHome(h.id, h.name, list.split(',', ' ', '\n').map { it.trim() }.filter { it.isNotEmpty() }))
+                    editing = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton({ editing = false }) { Text("Cancel") } },
+        )
+    }
+    if (removing && h != null) AlertDialog(
+        onDismissRequest = { removing = false },
+        title = { Text("Remove the home hub?") },
+        text = { Text("It forgets the family and shows a new code to pair with. Each kid's device gets a new secret the next time it connects, since the home hub knew them all.") },
+        confirmButton = { TextButton({ c.send(Mutation.RemoveHome(h.id)); removing = false }) { Text("Remove", color = Warn) } },
+        dismissButton = { TextButton({ removing = false }) { Text("Keep") } },
+    )
+}
+
+@Composable
+fun NameDialog(title: String, label: String, initial: String, action: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(name, { name = it.take(40) }, label = { Text(label) }, singleLine = true) },
+        confirmButton = { TextButton({ onDone(name.trim()) }, enabled = name.isNotBlank()) { Text(action) } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun FamilySetup(f: Family, action: String, onDismiss: (() -> Unit)?, onBack: (() -> Unit)? = null, onDone: (String, String) -> Unit) {
+    var name by remember { mutableStateOf(f.name) }
+    var admin by remember { mutableStateOf(f.admin) }
+    AlertDialog(
+        onDismissRequest = { onDismiss?.invoke() },
+        title = { Text(if (onDismiss == null) "Set up your family" else "Family") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (onDismiss == null) Text("This device becomes the family's admin. Kids' devices connect to it over your Wi-Fi or Bluetooth, and you can invite the other parent, whose device can then control the kids too.")
+                OutlinedTextField(name, { name = it.take(40) }, label = { Text("Family name") }, singleLine = true)
+                OutlinedTextField(admin, { admin = it.take(40) }, label = { Text("Your name") }, singleLine = true)
+            }
+        },
+        confirmButton = { TextButton({ onDone(name.trim(), admin.trim()) }, enabled = name.isNotBlank() && admin.isNotBlank()) { Text(action) } },
+        dismissButton = {
+            if (onDismiss != null) TextButton(onDismiss) { Text("Cancel") }
+            else if (onBack != null) TextButton(onBack) { Text("Back") }
+        },
+    )
+}
+
+@Composable
+fun PageHeader(title: String, subtitle: String, onBack: () -> Unit, picture: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onBack, Modifier.semantics { contentDescription = "Back" }) { Text("‹", Modifier.clearAndSetSemantics {}, fontSize = 30.sp) }
+        if (picture != null) { picture(); Spacer(Modifier.width(12.dp)) }
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            if (subtitle.isNotEmpty()) Dim(subtitle)
+        }
+        Spacer(Modifier.width(4.dp))
+    }
+}
+
+/** A kid asking for an app. Yes allows it for that kid, and installs it from Google Play if it isn't there yet. */
+@Composable
+private fun AllKids(title: String, text: String, onClick: () -> Unit) {
+    Panel(Modifier.clickable(onClick = onClick)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                Dim(text)
+            }
+            Text("›", Modifier.padding(start = 8.dp).clearAndSetSemantics {}, fontSize = 26.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

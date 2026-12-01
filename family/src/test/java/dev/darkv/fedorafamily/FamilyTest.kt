@@ -1,0 +1,551 @@
+package dev.darkv.fedorafamily
+
+import dev.darkv.fedorafamily.model.AppGroup
+import dev.darkv.fedorafamily.model.BreakRule
+import dev.darkv.fedorafamily.model.Kid
+import dev.darkv.fedorafamily.model.countBreaks
+import dev.darkv.fedorafamily.model.untilBreak
+import dev.darkv.fedorafamily.model.AppInfo
+import dev.darkv.fedorafamily.model.AppMode
+import dev.darkv.fedorafamily.model.CommandType
+import dev.darkv.fedorafamily.model.AppRule
+import dev.darkv.fedorafamily.model.DayRule
+import dev.darkv.fedorafamily.model.DayState
+import dev.darkv.fedorafamily.model.Family
+import dev.darkv.fedorafamily.model.Grant
+import dev.darkv.fedorafamily.model.JoinRequest
+import dev.darkv.fedorafamily.model.KidPolicy
+import dev.darkv.fedorafamily.model.Mark
+import dev.darkv.fedorafamily.model.OpLog
+import dev.darkv.fedorafamily.model.Replica
+import dev.darkv.fedorafamily.model.Mutation
+import dev.darkv.fedorafamily.model.Reason
+import dev.darkv.fedorafamily.model.appBlocked
+import dev.darkv.fedorafamily.model.apply
+import dev.darkv.fedorafamily.model.mustStayOnline
+import dev.darkv.fedorafamily.model.applyOp
+import dev.darkv.fedorafamily.model.applyGrants
+import dev.darkv.fedorafamily.model.evaluate
+import dev.darkv.fedorafamily.model.policyFor
+import dev.darkv.fedorafamily.model.ruleFor
+import dev.darkv.fedorafamily.model.wish
+import dev.darkv.fedorafamily.net.HubHandshake
+import dev.darkv.fedorafamily.net.Link
+import dev.darkv.fedorafamily.net.MODE_AUTH
+import dev.darkv.fedorafamily.net.MODE_INVITE
+import dev.darkv.fedorafamily.net.MODE_JOIN
+import dev.darkv.fedorafamily.net.Msg
+import dev.darkv.fedorafamily.net.ROLE_KID
+import dev.darkv.fedorafamily.net.ROLE_PARENT
+import dev.darkv.fedorafamily.net.ROLE_PENDING
+import dev.darkv.fedorafamily.net.Refused
+import dev.darkv.fedorafamily.net.clientHandshake
+import dev.darkv.fedorafamily.net.inviteKey
+import dev.darkv.fedorafamily.net.randomBytes
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.Closeable
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+
+class FamilyTest {
+    private val zone = ZoneId.of("UTC")
+    // 2026-11-12 is a Thursday.
+    private fun at(h: Int, m: Int = 0, day: Int = 12) = LocalDateTime.of(2026, 11, day, h, m).atZone(zone).toInstant().toEpochMilli()
+    private val policy = KidPolicy(days = List(7) { DayRule(8 * 60, 20 * 60, 120) })
+    private val today = "2026-11-12"
+
+    @Test fun opensAndLocksOnSchedule() {
+        val before = evaluate(policy, DayState(), at(7, 59), zone)
+        assertEquals(Reason.SCHEDULE, before.reason)
+        assertEquals(at(8), before.unlockAt)
+        assertEquals(Reason.OPEN, evaluate(policy, DayState(), at(8), zone).reason)
+        assertEquals(Reason.OPEN, evaluate(policy, DayState(), at(19, 59), zone).reason)
+        val after = evaluate(policy, DayState(), at(20), zone)
+        assertEquals(Reason.SCHEDULE, after.reason)
+        assertEquals(at(8, 0, 13), after.unlockAt)
+    }
+
+    @Test fun locksWhenTimeIsUsedUp() {
+        assertEquals(60, evaluate(policy, DayState(today, 119 * 60), at(12), zone).leftSec)
+        val v = evaluate(policy, DayState(today, 120 * 60), at(12), zone)
+        assertEquals(Reason.LIMIT, v.reason)
+        assertEquals(at(8, 0, 13), v.unlockAt)
+        // Yesterday's count doesn't carry over.
+        assertEquals(Reason.OPEN, evaluate(policy, DayState("2026-11-11", 120 * 60), at(12), zone).reason)
+    }
+
+    @Test fun timeLeftIsTheSmallerOfLimitAndClosing() {
+        assertEquals(30 * 60, evaluate(policy, DayState(today, 0), at(19, 30), zone).leftSec)
+    }
+
+    @Test fun weekdaysDiffer() {
+        val p = policy.copy(days = policy.days.mapIndexed { i, d -> if (i == 3) d.copy(limitMin = 0) else d })
+        val v = evaluate(p, DayState(), at(12), zone)
+        assertEquals(Reason.NO_TIME_TODAY, v.reason)
+        assertEquals(at(8, 0, 13), v.unlockAt)
+        assertEquals(Reason.OPEN, evaluate(p, DayState(), at(12, 0, 13), zone).reason)
+    }
+
+    @Test fun parentLockWins() {
+        assertEquals(Reason.PARENT, evaluate(policy.copy(locked = true), DayState(), at(12), zone).reason)
+    }
+
+    @Test fun bonusExtendsLimit() {
+        val p = policy.copy(grants = listOf(Grant("g1", today, 30)))
+        val s = applyGrants(p, DayState(today, 120 * 60), at(12), zone)
+        assertEquals(30, s.bonusMin)
+        assertEquals(Reason.OPEN, evaluate(p, s, at(12), zone).reason)
+        // Counted once, however often the policy arrives.
+        assertEquals(s, applyGrants(p, s, at(12, 5), zone))
+        assertEquals(Reason.LIMIT, evaluate(p, s.copy(usedSec = 150 * 60), at(13), zone).reason)
+    }
+
+    @Test fun bonusAfterClosingOpensFromNow() {
+        val p = policy.copy(grants = listOf(Grant("g1", today, 30)))
+        val s = applyGrants(p, DayState(today, 0), at(21), zone)
+        assertEquals(Reason.OPEN, evaluate(p, s, at(21, 29), zone).reason)
+        assertEquals(Reason.SCHEDULE, evaluate(p, s, at(21, 30), zone).reason)
+    }
+
+    @Test fun bonusDuringHoursMovesClosingTime() {
+        val p = policy.copy(grants = listOf(Grant("g1", today, 30)))
+        val s = applyGrants(p, DayState(today, 0), at(19), zone)
+        assertEquals(Reason.OPEN, evaluate(p, s, at(20, 29), zone).reason)
+        assertEquals(Reason.SCHEDULE, evaluate(p, s, at(20, 30), zone).reason)
+    }
+
+    @Test fun oldBonusIsIgnored() {
+        val p = policy.copy(grants = listOf(Grant("g1", "2026-11-11", 30)))
+        assertEquals(0, applyGrants(p, DayState(today), at(12), zone).bonusMin)
+    }
+
+    @Test fun appRules() {
+        val p = policy.copy(rules = mapOf("game" to AppRule(AppMode.ALLOWED, 30), "bad" to AppRule(AppMode.BLOCKED), "phone" to AppRule(AppMode.ALWAYS)))
+        assertTrue(appBlocked(p, DayState(today), "bad", today))
+        assertTrue(appBlocked(p, DayState(today), "unknown", today))
+        assertFalse(appBlocked(p.copy(defaultMode = AppMode.ALLOWED), DayState(today), "unknown", today))
+        assertFalse(appBlocked(p, DayState(today), "phone", today))
+        assertFalse(appBlocked(p, DayState(today, appSec = mapOf("game" to 29 * 60)), "game", today))
+        assertTrue(appBlocked(p, DayState(today, appSec = mapOf("game" to 30 * 60)), "game", today))
+        val s = applyGrants(p.copy(grants = listOf(Grant("g", today, 15, "game"))), DayState(today, appSec = mapOf("game" to 30 * 60)), at(12), zone)
+        assertFalse(appBlocked(p, s, "game", today))
+        assertEquals(0, s.bonusMin)
+    }
+
+    private var n = 0
+    private fun Family.go(m: Mutation, admin: Boolean = true) = apply(m, admin, "Mum", 1000, today, { "id${n++}" }, { "CODE${n++}" })
+
+    private fun family() = Family("Home", "Mum", requests = listOf(JoinRequest("k1", "Lina", "Tablet", "c2VjcmV0", "123456", 0)))
+        .go(Mutation.Approve("k1", "Lina"))
+
+    @Test fun kidRuleWinsOverFamilyRule() {
+        var f = family().go(Mutation.SetFamilyApp("yt", AppRule(AppMode.ALLOWED, 60)))
+        assertEquals(AppRule(AppMode.ALLOWED, 60), f.ruleFor(f.kids[0], "yt"))
+        f = f.go(Mutation.SetKidApp("k1", "yt", AppRule(AppMode.BLOCKED)), admin = false)
+        assertEquals(AppMode.BLOCKED, f.policyFor(f.kids[0]).ruleFor("yt").mode)
+        f = f.go(Mutation.SetKidApp("k1", "yt", null))
+        assertEquals(60, f.policyFor(f.kids[0]).ruleFor("yt").limitMin)
+        assertEquals(AppMode.BLOCKED, f.policyFor(f.kids[0]).ruleFor("other").mode)
+    }
+
+    @Test fun parentsCantDoAdminThings() {
+        val f = family()
+        assertEquals(f, f.go(Mutation.RemoveKid("k1"), admin = false))
+        assertEquals(f, f.go(Mutation.CreateInvite("Dad"), admin = false))
+        val asked = f.copy(requests = listOf(JoinRequest("k2", "Omar", "Phone", "eA", "1", 0)))
+        // Adding a kid is something parents can do too.
+        assertEquals("Omar", asked.go(Mutation.Approve("k2", "Omar"), admin = false).kid("k2")?.name)
+        assertTrue(asked.go(Mutation.Reject("k2"), admin = false).requests.isEmpty())
+        assertEquals(1, f.go(Mutation.CreateInvite("Dad")).invites.size)
+    }
+
+    @Test fun bonusAndCommands() {
+        var f = family().go(Mutation.AddBonus("k1", 30), admin = false)
+        assertEquals(listOf(30), f.kids[0].grants.map { it.minutes })
+        f = f.go(Mutation.Uninstall("k1", "game", "Game")).go(Mutation.Uninstall("k1", "game", "Game"))
+        assertEquals(1, f.kids[0].commands.size)
+        f = f.go(Mutation.CancelCommand("k1", f.kids[0].commands[0].id))
+        assertTrue(f.kids[0].commands.isEmpty())
+    }
+
+    @Test fun kidAsksForAnApp() {
+        var f = family()
+        val ask = { label: String, pkg: String -> f = f.copy(kids = f.kids.map { it.wish(label, pkg, 1, "w" + it.wishes.size) }) }
+        ask("Some Game", "https://play.google.com/store/apps/details?id=org.example.game")
+        ask("Some Game", "org.example.game") // asking twice keeps one request
+        ask("Drawing", "")
+        ask("", "") // nothing to ask for
+        val k = f.kids[0]
+        assertEquals(listOf("org.example.game", ""), k.wishes.map { it.pkg })
+        assertEquals(k.wishes, f.policyFor(k).wishes)
+
+        // Yes to an app that isn't there: allowed for this kid and sent to Google Play on the device.
+        var g = f.go(Mutation.GrantWish("k1", k.wishes[0].id), admin = false)
+        assertEquals(AppMode.ALLOWED, g.kids[0].apps["org.example.game"]?.mode)
+        assertEquals(CommandType.INSTALL_PLAY, g.kids[0].commands.single().type)
+        // A wish with only a name needs a link from the parent.
+        g = g.go(Mutation.GrantWish("k1", k.wishes[1].id))
+        assertEquals(1, g.kids[0].wishes.size)
+        g = g.go(Mutation.GrantWish("k1", k.wishes[1].id, "https://play.google.com/store/apps/details?id=org.example.draw&hl=en"))
+        assertTrue(g.kids[0].wishes.isEmpty())
+        assertEquals(listOf("org.example.game", "org.example.draw"), g.kids[0].commands.map { it.pkg })
+
+        // An installed app that is blocked only gets allowed, and no is just no.
+        val there = f
+        g = there.go(Mutation.GrantWish("k1", k.wishes[0].id, installed = true))
+        assertTrue(g.kids[0].commands.isEmpty())
+        assertEquals(AppMode.ALLOWED, g.kids[0].apps["org.example.game"]?.mode)
+        g = there.go(Mutation.DenyWish("k1", k.wishes[1].id))
+        assertEquals(listOf("org.example.game"), g.kids[0].wishes.map { it.pkg })
+        assertTrue(g.kids[0].log.first().text.contains("said no to Drawing"))
+    }
+
+    @Test fun timeForAllKidsUnlessAKidHasTheirOwn() {
+        val week = List(7) { DayRule(9 * 60, 18 * 60, 60) }
+        var f = family().go(Mutation.SetDays(null, week), admin = false)
+        assertEquals(week, f.policyFor(f.kids[0]).days)
+        val own = List(7) { DayRule(10 * 60, 12 * 60, 30) }
+        f = f.go(Mutation.SetDays("k1", own), admin = false)
+        assertEquals(own, f.policyFor(f.kids[0]).days)
+        f = f.go(Mutation.SetDays("k1", null))
+        assertEquals(week, f.policyFor(f.kids[0]).days)
+        assertEquals(f, f.go(Mutation.SetDays(null, List(3) { DayRule() })))
+    }
+
+    @Test fun appsWithoutARuleAreAlwaysBlocked() {
+        val f = family().go(Mutation.SetDefaultMode(AppMode.ALLOWED))
+        assertEquals(AppMode.BLOCKED, f.ruleFor(f.kids[0], "some.app").mode)
+        assertEquals(AppMode.BLOCKED, f.policyFor(f.kids[0]).ruleFor("some.app").mode)
+    }
+
+    @Test fun parentsSortAppsOntoHomeScreenShelves() {
+        var f = family().go(Mutation.SetAppGroup("org.example.paint", AppGroup.CREATE))
+        assertEquals(AppGroup.CREATE, f.policyFor(f.kids[0]).groups["org.example.paint"])
+        f = f.go(Mutation.SetAppGroup("org.example.paint", null))
+        assertTrue(f.policyFor(f.kids[0]).groups.isEmpty())
+    }
+
+    @Test fun removedKidLeavesATombstone() {
+        val g = family().go(Mutation.RemoveKid("k1"))
+        assertNull(g.kid("k1"))
+        assertEquals("k1", g.removed.single().id)
+    }
+
+    @Test fun oneOtherParentAndRemovingThemRekeysKids() {
+        var f = family().go(Mutation.CreateInvite("Dad", "CODE"))
+        f = f.go(Mutation.AddParent("p1", "Dad", "Phone", "c2Vj", "CODE"))
+        assertEquals(listOf("p1"), f.parents.map { it.id })
+        assertTrue(f.invites.isEmpty())
+        // Only one other parent.
+        assertEquals(f, f.go(Mutation.CreateInvite("Someone")))
+        assertEquals(f, f.go(Mutation.AddParent("p2", "Other", "Phone", "eA", "X")))
+        f = f.go(Mutation.RemoveParent("p1"))
+        assertTrue(f.kids.all { it.rekey })
+        f = f.go(Mutation.KidNextSecret("k1", "bmV3"))
+        assertEquals("c2VjcmV0", f.kids[0].secret)
+        f = f.go(Mutation.KidSecret("k1"))
+        assertEquals("bmV3", f.kids[0].secret)
+        assertFalse(f.kids[0].rekey)
+    }
+
+    /** Swaps changes both ways, the way two hubs do when they reach each other. */
+    private fun sync(a: Replica, b: Replica) {
+        b.seen(a.log.clock); b.merge(a.missing(b.vv)!!)
+        a.seen(b.log.clock); a.merge(b.missing(a.vv)!!)
+        a.compact(b.vv, b.log.clock)
+        b.compact(a.vv, a.log.clock)
+    }
+
+    @Test fun bothParentsChangeThingsApartAndAgreeAfterwards() {
+        val start = family().copy(adminId = "A")
+        val a = Replica(OpLog(start))
+        a.local("A", "Mum", Mutation.AddParent("B", "Dad", "Phone", "c2Vj", ""), 100, today)
+        // The other parent's device starts from the admin's family.
+        val b = Replica(OpLog())
+        b.adopt(a.state, a.vv, a.log.clock)
+        a.compact(b.vv, b.log.clock)
+
+        // Apart: each makes changes without the other, also to the same thing.
+        a.local("A", "Mum", Mutation.SetLocked("k1", true), 200, today)
+        a.local("A", "Mum", Mutation.AddBonus("k1", 15), 210, today)
+        b.local("B", "Dad", Mutation.SetLocked("k1", false), 205, today)
+        b.local("B", "Dad", Mutation.SetKidApp("k1", "yt", AppRule(AppMode.ALLOWED)), 220, today)
+        b.local("B", "Dad", Mutation.Install("k1", "Game", play = "org.example.game"), 230, today)
+        assertTrue(a.state != b.state)
+
+        sync(a, b)
+        assertEquals(a.state, b.state)
+        val k = a.state.kids[0]
+        // The later change wins, nothing is lost, and the install has the same id on both.
+        assertFalse(k.locked)
+        assertEquals(listOf(15), k.grants.map { it.minutes })
+        assertEquals(AppMode.ALLOWED, k.apps["yt"]?.mode)
+        assertEquals(b.state.kids[0].commands, k.commands)
+        assertTrue(a.log.ops.size < 6)
+
+        // A kid's device reports to the admin's hub that the install is done; the other parent hears it later.
+        a.local("A", "Lina", Mutation.KidResult("k1", k.commands[0].id, true, "org.example.game"), 300, today)
+        b.local("B", "Dad", Mutation.AddBonus("k1", 30), 290, today)
+        sync(a, b)
+        assertEquals(a.state, b.state)
+        assertTrue(a.state.kids[0].commands.isEmpty())
+        assertEquals(listOf(15, 30), a.state.kids[0].grants.map { it.minutes })
+        // Every change both have is folded into the starting point once neither can be followed by an earlier one.
+        sync(a, b)
+        assertEquals(a.state, b.state)
+        assertEquals(a.state, Replica(a.log).state)
+    }
+
+    @Test fun threeCopiesFoldOnlyWhatEveryCopyHas() {
+        val base = Family(name = "F", adminId = "a")
+        val a = Replica(OpLog(base)); val b = Replica(OpLog(base)); val c = Replica(OpLog(base))
+        val ops = (1..5).map { a.local("a", "Dad", Mutation.SetFamilyApp("p$it", AppRule(AppMode.ALLOWED)), 1000L + it, "2026-11-19") }
+        b.merge(ops)
+        // The home copy (b) said what it has; the other parent's (c) hasn't said anything yet: nothing is folded.
+        a.note("b", b.mark)
+        a.compactFor(listOf("b", "c"))
+        assertEquals(5, a.log.ops.size)
+        assertEquals(ops, a.missing(c.vv))
+        // Once c has caught up and said so, all of it can go into the starting point.
+        c.merge(a.missing(c.vv)!!)
+        a.note("c", c.mark)
+        a.compactFor(listOf("b", "c"))
+        assertEquals(0, a.log.ops.size)
+        assertEquals(a.state, c.state)
+        // A change c makes later still sorts after the folded ones, and lands the same on every copy.
+        val late = c.local("c", "Mum", Mutation.SetFamilyApp("p1", null), 999, "2026-11-19")
+        a.merge(listOf(late)); b.merge(listOf(late))
+        assertEquals(c.state, a.state)
+        assertEquals(c.state, b.state)
+        assertFalse("p1" in a.state.apps)
+    }
+
+    @Test fun homeHubTakesTheOtherParentInButNothingElseAdminOnly() {
+        val f = Family(name = "F", adminId = "a", home = dev.darkv.fedorafamily.model.HomeHub("h"))
+        fun by(who: String, m: Mutation) = f.applyOp(dev.darkv.fedorafamily.model.Op(who, 1, 1, "2026-11-19", "x", m))
+        assertEquals(1, by("h", Mutation.AddParent("p", "Mum", "", "s", "")).parents.size)
+        assertEquals(0, by("x", Mutation.AddParent("p", "Mum", "", "s", "")).parents.size)
+        assertEquals(f, by("h", Mutation.RenameFamily("Hacked", "h")))
+        assertEquals(f, by("h", Mutation.RemoveHome("h")))
+        assertNull(by("a", Mutation.RemoveHome("h")).home)
+        assertEquals(listOf("192.168.1.10"), by("a", Mutation.SetHome("h", "Home", listOf(" 192.168.1.10 ", ""))).home!!.addresses)
+    }
+
+    @Test fun aDeviceMustStayConnectedUnlessAParentAllowsIt() {
+        val now = 1_000_000_000L
+        var f = Family(name = "F", kids = listOf(dev.darkv.fedorafamily.model.Kid("k", "Sam")))
+        assertTrue(f.policyFor(f.kids[0]).mustStayOnline(now))
+        f = f.apply(Mutation.SetOffline("k", true, 120), false, "Mum", now, "2026-11-19", { "x" })
+        val p = f.policyFor(f.kids[0])
+        assertFalse(p.mustStayOnline(now + 60 * 60_000L))
+        assertTrue(p.mustStayOnline(now + 121 * 60_000L))
+        f = f.apply(Mutation.SetOffline("k", true), false, "Mum", now, "2026-11-19", { "x" })
+        assertFalse(f.policyFor(f.kids[0]).mustStayOnline(now + 999 * 60_000L))
+        f = f.apply(Mutation.SetOffline("k", false), false, "Mum", now, "2026-11-19", { "x" })
+        assertTrue(f.policyFor(f.kids[0]).mustStayOnline(now))
+        assertEquals(10, f.policyFor(f.kids[0]).offlineGraceMin)
+        f = f.apply(Mutation.SetOfflineGrace("k", 5), false, "Mum", now, "2026-11-19", { "x" })
+        assertEquals(5, f.policyFor(f.kids[0]).offlineGraceMin)
+        f = f.apply(Mutation.SetOfflineGrace("k", 0), false, "Mum", now, "2026-11-19", { "x" })
+        assertEquals(1, f.kids[0].offlineGraceMin)
+        f = f.apply(Mutation.KidWentOffline("k", now, now + 20 * 60_000L), false, "Sam", now, "2026-11-19", { "x" })
+        assertTrue(f.kids[0].log.first().text.contains("for 20 min"))
+    }
+
+    @Test fun kidsEarnTimeWithTasksOncePerDay() {
+        val now = 1_000_000_000L
+        val d = "2026-11-19"
+        var n = 0
+        fun Family.ap(m: Mutation, who: String = "Mum", day: String = d) = apply(m, false, who, now, day, { "id${n++}" })
+        var f = Family(name = "F", kids = listOf(dev.darkv.fedorafamily.model.Kid("k", "Sam")))
+        f = f.ap(Mutation.SetChore(dev.darkv.fedorafamily.model.Chore("c1", " Tidy my room ", 20, "🧹")))
+        assertEquals("Tidy my room", f.chores.single().title)
+        f = f.ap(Mutation.KidDidChore("k", "c1"), "Sam")
+        f = f.ap(Mutation.KidDidChore("k", "c1"), "Sam")
+        assertEquals(1, f.kids[0].claims.size)
+        assertEquals(listOf("c1"), f.policyFor(f.kids[0]).claimed)
+        f = f.ap(Mutation.AnswerClaim("k", f.kids[0].claims[0].id, true))
+        val p = f.policyFor(f.kids[0])
+        assertEquals(listOf("c1"), p.earned)
+        assertTrue(p.claimed.isEmpty())
+        assertEquals(20, p.grants.single().minutes)
+        // Done today already: no second claim. Tomorrow it can be done again.
+        f = f.ap(Mutation.KidDidChore("k", "c1"), "Sam")
+        assertTrue(f.kids[0].claims.isEmpty())
+        f = f.ap(Mutation.KidDidChore("k", "c1"), "Sam", "2026-11-20")
+        assertEquals(1, f.kids[0].claims.size)
+        f = f.ap(Mutation.AnswerClaim("k", f.kids[0].claims[0].id, false), day = "2026-11-20")
+        assertTrue(f.kids[0].claims.isEmpty())
+        // A task that doesn't exist can't be claimed.
+        assertEquals(f, f.ap(Mutation.KidDidChore("k", "nope"), "Sam"))
+    }
+
+    @Test fun askingForTimeCarriesAReasonAndTheKidsScreenFollowsTheParent() {
+        val now = 1_000_000_000L
+        var f = Family(name = "F", kids = listOf(dev.darkv.fedorafamily.model.Kid("k", "Sam")))
+        f = f.apply(Mutation.KidAskTime("k", 15, "homework"), false, "Sam", now, "2026-11-19", { "x" })
+        assertEquals("homework", f.policyFor(f.kids[0]).timeRequest!!.reason)
+        assertEquals("for homework", dev.darkv.fedorafamily.model.reasonText("homework"))
+        f = f.apply(Mutation.AddBonus("k", 15), false, "Mum", now, "2026-11-19", { "g" })
+        assertNull(f.policyFor(f.kids[0]).timeRequest)
+        f = f.apply(Mutation.SetKidScreen("k", dev.darkv.fedorafamily.model.KidStyle.LITTLE, "ar", 30), false, "Mum", now, "2026-11-19", { "x" })
+        val p = f.policyFor(f.kids[0])
+        assertEquals(dev.darkv.fedorafamily.model.KidStyle.LITTLE, p.style)
+        assertEquals("ar", p.lang)
+        assertEquals(30, p.learnFirst)
+        f = f.apply(Mutation.SetKidScreen("k", dev.darkv.fedorafamily.model.KidStyle.BIG, "xx", 999), false, "Mum", now, "2026-11-19", { "x" })
+        assertEquals("en", f.kids[0].lang)
+        assertEquals(180, f.kids[0].learnFirst)
+    }
+
+    @Test fun playLinks() {
+        assertEquals("org.example.app", dev.darkv.fedorafamily.model.playId("https://play.google.com/store/apps/details?id=org.example.app&hl=en"))
+        assertEquals("org.example.app", dev.darkv.fedorafamily.model.playId(" org.example.app "))
+        assertNull(dev.darkv.fedorafamily.model.playId("some game"))
+        val f = family().go(Mutation.Install("k1", "org.example.app", play = "market://details?id=org.example.app"), admin = false)
+        assertEquals("org.example.app", f.kids[0].commands.single().pkg)
+        assertTrue(family().go(Mutation.Install("k1", "x", play = "not a link")).kids[0].commands.isEmpty())
+    }
+
+    @Test fun decidingAboutAnAppAnswersTheKidsRequest() {
+        val asked = family().let { f -> f.copy(kids = f.kids.map { it.copy(appRequests = listOf(dev.darkv.fedorafamily.model.AppInfo("game", "Game")), apps = mapOf("game" to AppRule(AppMode.BLOCKED))) }) }
+        val allowed = asked.go(Mutation.SetKidApp("k1", "game", AppRule(AppMode.ALLOWED)), admin = false)
+        assertTrue(allowed.kids[0].appRequests.isEmpty())
+        assertEquals(AppMode.ALLOWED, allowed.ruleFor(allowed.kids[0], "game").mode)
+        val kept = asked.go(Mutation.DismissAppRequest("k1", "game"), admin = false)
+        assertTrue(kept.kids[0].appRequests.isEmpty())
+        assertEquals(AppMode.BLOCKED, kept.ruleFor(kept.kids[0], "game").mode)
+        assertTrue(asked.go(Mutation.Uninstall("k1", "game", "Game")).kids[0].appRequests.isEmpty())
+    }
+
+    // ---- The connection
+
+    private fun pair(): Pair<Link, Link> {
+        val a = PipedOutputStream(); val b = PipedOutputStream()
+        val nothing = Closeable {}
+        return Link(PipedInputStream(b, 1 shl 16), a, nothing, "test") to Link(PipedInputStream(a, 1 shl 16), b, nothing, "test")
+    }
+
+    private val pool = Executors.newCachedThreadPool()
+
+    @Test fun kidJoinsThenAuthenticates() {
+        val (c, h) = pair()
+        val hub = pool.submit(Callable { HubHandshake(h).also { it.accept(it.newSecret, ROLE_PENDING) } })
+        val joined = clientHandshake(c, "kid1", MODE_JOIN, null, "Lina", "Tablet")
+        assertEquals(ROLE_PENDING, joined.role)
+        assertEquals("Lina", hub.get().auth.name)
+        assertArrayEquals(hub.get().newSecret, joined.secret)
+        assertEquals(hub.get().code, joined.code)
+
+        // Messages cross the encrypted link both ways.
+        c.send(Msg.AskTime(30))
+        assertEquals(Msg.AskTime(30), h.read().msg)
+        h.sendChunk(byteArrayOf(1, 2, 3), 3)
+        assertArrayEquals(byteArrayOf(1, 2, 3), c.read().chunk)
+
+        val (c2, h2) = pair()
+        val secret = joined.secret
+        val again = pool.submit(Callable { HubHandshake(h2).also { assertTrue(it.proves(secret)); it.accept(secret, ROLE_KID) } })
+        assertEquals(ROLE_KID, clientHandshake(c2, "kid1", MODE_AUTH, secret, "", "").role)
+        again.get()
+    }
+
+    @Test fun wrongSecretIsRefused() {
+        val (c, h) = pair()
+        val real = randomBytes(32)
+        pool.submit { HubHandshake(h).also { if (it.proves(real)) it.accept(real, ROLE_KID) else it.refuse("auth") } }
+        try {
+            clientHandshake(c, "kid1", MODE_AUTH, randomBytes(32), "", "")
+            fail()
+        } catch (e: Refused) {
+            assertEquals("auth", e.error)
+        }
+    }
+
+    @Test fun aHubThatDoesntKnowTheSecretIsNotBelieved() {
+        val (c, h) = pair()
+        pool.submit { HubHandshake(h).accept(randomBytes(32), ROLE_KID) }
+        try {
+            clientHandshake(c, "kid1", MODE_AUTH, randomBytes(32), "", "")
+            fail()
+        } catch (e: Refused) {
+            fail()
+        } catch (_: java.io.IOException) {
+        }
+    }
+
+    @Test fun inviteCodeMustMatch() {
+        val (c, h) = pair()
+        val hub = pool.submit(Callable { HubHandshake(h).also { assertTrue(it.proves(inviteKey("ABCD2345"))); it.accept(inviteKey("ABCD2345"), ROLE_PARENT) } })
+        val j = clientHandshake(c, "p1", MODE_INVITE, inviteKey("abcd-2345"), "Dad", "Phone")
+        assertEquals(ROLE_PARENT, j.role)
+        assertArrayEquals(hub.get().newSecret, j.secret)
+
+        val (c2, h2) = pair()
+        val wrong = pool.submit(Callable { HubHandshake(h2).proves(inviteKey("ABCD2345")) })
+        pool.submit { try { clientHandshake(c2, "p2", MODE_INVITE, inviteKey("ZZZZ2345"), "X", "Y") } catch (_: Exception) {} }
+        assertFalse(wrong.get())
+    }
+
+    @Test
+    fun `a break comes after the play time and doesn't use up time`() {
+        val p = KidPolicy(breaks = BreakRule(everyMin = 45, breakMin = 10))
+        val noon = at(12)
+        var s = DayState(day = "2026-11-12")
+        s = countBreaks(p, s, 44 * 60, playing = true, nowMs = noon)
+        assertEquals(Reason.OPEN, evaluate(p, s, noon, zone).reason)
+        assertEquals(60, untilBreak(p, s))
+        s = countBreaks(p, s, 60, playing = true, nowMs = noon)
+        val v = evaluate(p, s, noon + 60_000, zone)
+        assertEquals(Reason.BREAK, v.reason)
+        assertEquals(noon + 10 * 60_000L, v.unlockAt)
+        // Over by itself, with the count started again.
+        assertEquals(Reason.OPEN, evaluate(p, s, noon + 11 * 60_000L, zone).reason)
+        assertEquals(0, s.playSec)
+    }
+
+    @Test
+    fun `a pause as long as a break counts as one`() {
+        val p = KidPolicy(breaks = BreakRule(everyMin = 30, breakMin = 10))
+        var s = DayState(day = "2026-11-12")
+        s = countBreaks(p, s, 25 * 60, playing = true, nowMs = at(12))
+        s = countBreaks(p, s, 9 * 60, playing = false, nowMs = at(12))
+        assertEquals(25 * 60, s.playSec)
+        s = countBreaks(p, s, 60, playing = false, nowMs = at(12))
+        assertEquals(0, s.playSec)
+        // Without breaks nothing is counted.
+        assertEquals(-1, untilBreak(KidPolicy(), s))
+    }
+
+    @Test
+    fun `a kid's own breaks win over the family's`() {
+        val kid = Kid(id = "k", name = "Sara")
+        val f = Family(kids = listOf(kid)).apply(Mutation.SetBreaks(null, BreakRule(60, 15)), true, "Dad", 0, "", { "x" })
+        assertEquals(BreakRule(60, 15), f.policyFor(f.kids[0]).breaks)
+        val g = f.apply(Mutation.SetBreaks("k", BreakRule(30, 5)), true, "Dad", 0, "", { "x" })
+        assertEquals(BreakRule(30, 5), g.policyFor(g.kids[0]).breaks)
+        val h = g.apply(Mutation.SetBreaks("k", null), true, "Dad", 0, "", { "x" })
+        assertEquals(BreakRule(60, 15), h.policyFor(h.kids[0]).breaks)
+    }
+
+    @Test
+    fun `the week starts after the family's weekend`() {
+        assertEquals(listOf(6, 0, 1, 2, 3, 4, 5), dev.darkv.fedorafamily.ui.weekOrder(listOf(4, 5)))
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6), dev.darkv.fedorafamily.ui.weekOrder(listOf(5, 6)))
+        assertEquals("Sunday to Thursday", dev.darkv.fedorafamily.ui.daysText(listOf(0, 1, 2, 3, 6), listOf(4, 5)))
+        assertEquals("Saturday and Sunday", dev.darkv.fedorafamily.ui.daysText(listOf(5, 6), listOf(5, 6)))
+        assertEquals("Monday to Friday", dev.darkv.fedorafamily.ui.daysText(listOf(0, 1, 2, 3, 4), listOf(5, 6)))
+        val f = Family().apply(Mutation.SetWeekend(listOf(6, 5)), true, "Dad", 0, "", { "x" })
+        assertEquals(listOf(5, 6), f.weekend)
+    }
+}

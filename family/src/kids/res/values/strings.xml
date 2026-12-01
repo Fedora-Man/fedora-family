@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Family Kids</string>
+    <string name="watch_description">Lets Family Kids see which app is opened, so the rules your parents set apply right away. It does not read anything on the screen.</string>
+    <color name="launcher_background">#E0703A</color>
+</resources>

@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.FedoraFamily" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#14171C</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
