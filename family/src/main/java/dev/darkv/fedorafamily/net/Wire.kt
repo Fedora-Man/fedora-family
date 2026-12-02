@@ -105,9 +105,12 @@ sealed class Msg {
     // Between the two parents' devices. Each says what it has, and the other sends what is missing.
     @Serializable @SerialName("sync")
     data class Sync(val vv: Map<String, Long>, val clock: Long, val fresh: Boolean = false, val marks: Map<String, Mark> = emptyMap()) : Msg()
-    /** The family's copies connected to the device that sends this, by id: from the home hub to the parents' devices. */
+    /**
+     * The family's copies connected to the device that sends this, by id: from the home hub to the parents' devices.
+     * [kids] is the newest Family Kids release the sender knows of.
+     */
     @Serializable @SerialName("online")
-    data class Online(val ids: List<String>) : Msg()
+    data class Online(val ids: List<String>, val kids: AppRelease? = null) : Msg()
     @Serializable @SerialName("ops")
     data class Ops(val ops: List<Op>, val clock: Long) : Msg()
     /** The whole family, for a device that has just joined. */
@@ -160,6 +163,52 @@ sealed class Msg {
     data class FileBegin(val id: String, val size: Long) : Msg()
     @Serializable @SerialName("fileEnd")
     data class FileEnd(val id: String, val ok: Boolean) : Msg()
+}
+
+/** A release of Family Kids on GitHub: its version, and the link its APK downloads from. */
+@Serializable
+data class AppRelease(val version: String, val url: String, val page: String = "")
+
+/** Where the hubs look for new releases of the apps. */
+const val RELEASES_API = "https://api.github.com/repos/Fedora-Man/fedora-family/releases/latest"
+private val KIDS_APK = Regex("""FedoraFamily-([0-9][0-9.]*)-kids-release\.apk""")
+
+/** Whether version [a] (such as "0.14.0") is newer than [b]. An empty [b] is older than any version. */
+fun newerVersion(a: String, b: String): Boolean {
+    fun parts(v: String) = v.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+    val x = parts(a)
+    val y = if (b.isBlank()) emptyList() else parts(b)
+    for (i in 0 until maxOf(x.size, y.size)) {
+        val d = x.getOrElse(i) { 0 } - y.getOrElse(i) { 0 }
+        if (d != 0) return d > 0
+    }
+    return false
+}
+
+/** The Family Kids release in a GitHub release's JSON, or null when it has none. */
+fun kidsRelease(body: String): AppRelease? {
+    val r = json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject ?: return null
+    fun kotlinx.serialization.json.JsonElement?.text() = (this as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+    val assets = r["assets"] as? kotlinx.serialization.json.JsonArray ?: return null
+    for (a in assets) {
+        val o = a as? kotlinx.serialization.json.JsonObject ?: continue
+        val m = KIDS_APK.matchEntire(o["name"].text()) ?: continue
+        val url = o["browser_download_url"].text()
+        if (url.startsWith("https://github.com/")) return AppRelease(m.groupValues[1].trimEnd('.'), url, r["html_url"].text())
+    }
+    return null
+}
+
+/** Asks GitHub for the newest Family Kids release. Null when it can't be reached or has none. */
+fun fetchKidsRelease(): AppRelease? = try {
+    val c = java.net.URL(RELEASES_API).openConnection() as java.net.HttpURLConnection
+    c.connectTimeout = 20_000
+    c.readTimeout = 20_000
+    c.setRequestProperty("Accept", "application/vnd.github+json")
+    c.setRequestProperty("User-Agent", "fedora-family-hub")
+    if (c.responseCode == 200) kidsRelease(c.inputStream.bufferedReader().use { it.readText() }) else null
+} catch (_: Exception) {
+    null
 }
 
 @Serializable

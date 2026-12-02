@@ -67,6 +67,9 @@ data class KidData(
     val streak: Int = 0,
     val streakDay: String = "",
     val hitLimit: Boolean = false,
+    /** A parent's update of this app that was handed to Android: the command, and the version it replaced. */
+    val selfUpdate: String = "",
+    val selfFrom: String = "",
 )
 
 /** Why an app can't be opened right now, for the kid's screens. */
@@ -86,6 +89,17 @@ class Engine private constructor(private val ctx: Context) {
     val device = Device(ctx)
     private val file = JsonFile(File(ctx.filesDir, "kid.json"), KidData.serializer()) { KidData() }
     val data = MutableStateFlow(file.load()).also { Lang.arabic = it.value.policy?.lang == "ar" }
+    /** This app's own version, for the parents to see whether it is up to date. */
+    private val version = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() } catch (_: Exception) { "" }
+
+    init {
+        // An update of this app ends this process, so its result is only known when the new version starts.
+        val d = data.value
+        if (d.selfUpdate.isNotEmpty() && d.selfFrom != version) {
+            data.value = d.copy(selfUpdate = "", selfFrom = "", done = d.done + (d.selfUpdate to Done(true, "", "", System.currentTimeMillis())))
+            file.save(data.value)
+        }
+    }
     val verdict = MutableStateFlow(Verdict(Reason.OPEN))
     /** The app the kid just tried to open and may not use, for the lock screen to name. */
     val blockedApp = MutableStateFlow("")
@@ -324,7 +338,7 @@ class Engine private constructor(private val ctx: Context) {
         }
         val status = KidStatus(
             day.day, day.usedSec, day.appSec, day.bonusMin, v.locked, v.reason.name, front.orEmpty(),
-            device.owner, device.usageAccess, device.overlay, device.guarded,
+            device.owner, device.usageAccess, device.overlay, device.guarded, version = version,
         )
         // Every half minute while something changes, and at once when the lock does.
         if (client.link != null && status != sentStatus && (changed || sentStatus == null || now - lastStatus > 30_000)) {
@@ -573,9 +587,13 @@ class Engine private constructor(private val ctx: Context) {
 
     // ---- Installing and uninstalling
 
-    fun finish(id: String, ok: Boolean, pkg: String, text: String) {
+    fun finish(id: String, ok: Boolean, pkg0: String, text: String) {
+        // This app itself needs no rule from the parents.
+        val pkg = if (pkg0 == ctx.packageName) "" else pkg0
         synchronized(this) {
-            data.value = data.value.copy(done = data.value.done + (id to Done(ok, pkg, text, System.currentTimeMillis())))
+            val d = data.value
+            val self = if (d.selfUpdate == id) d.copy(selfUpdate = "", selfFrom = "") else d
+            data.value = self.copy(done = d.done + (id to Done(ok, pkg, text, System.currentTimeMillis())))
             file.save(data.value)
         }
         running.remove(id)
@@ -628,6 +646,19 @@ class Engine private constructor(private val ctx: Context) {
                 // A hub without the file says so at once; it may be on the other parent's hub, or come later.
                 if (!latch.await(30, TimeUnit.MINUTES) || !downloadOk) throw Retry()
             }
+            val archive = ctx.packageManager.getPackageArchiveInfo(apk.path, 0)
+            if (archive?.packageName == ctx.packageName && code(archive) <= code(ctx.packageManager.getPackageInfo(ctx.packageName, 0))) {
+                // Already this version or newer: a version before 0.14.0 doesn't note its own update, and would
+                // otherwise install it again after it took.
+                apk.delete()
+                finish(c.id, true, "", "")
+                return
+            }
+            if (archive?.packageName == ctx.packageName) synchronized(this) {
+                // Installing over this app ends it: the new version reports how it went.
+                data.value = data.value.copy(selfUpdate = c.id, selfFrom = version)
+                file.save(data.value)
+            }
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             val session = installer.openSession(installer.createSession(params))
@@ -646,6 +677,9 @@ class Engine private constructor(private val ctx: Context) {
     }
 
     private class Retry : Exception()
+
+    @Suppress("DEPRECATION")
+    private fun code(p: android.content.pm.PackageInfo) = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
 
     companion object {
         @Volatile private var it: Engine? = null

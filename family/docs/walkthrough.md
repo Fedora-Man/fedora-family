@@ -159,6 +159,10 @@ adb shell appops set dev.darkv.fedorafamily.kids ACCESS_RESTRICTED_SETTINGS allo
 pinned, and Family Kids can't be force-stopped or uninstalled. It needs a computer and a tablet with no accounts on
 it, but not a factory reset. See [Device owner](../README.md#device-owner-the-strongest-protection).
 
+**New versions.** When a newer Family Kids is out, the admin's phone shows **Update** next to a kid's name. Tap it
+to update that tablet or all of them; the tablet downloads it and installs it. See the
+[FAQ](../README.md#how-do-the-kids-devices-get-updates).
+
 **Removing a tablet.** On the admin's phone, open the kid, then **Settings → Remove from the family**. Note the release
 code it shows: it frees the tablet even if your phone is lost.
 

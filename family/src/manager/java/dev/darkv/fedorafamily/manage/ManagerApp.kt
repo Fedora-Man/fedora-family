@@ -56,7 +56,9 @@ import dev.darkv.fedorafamily.model.dayIndex
 import dev.darkv.fedorafamily.model.daysFor
 import dev.darkv.fedorafamily.model.minutesText
 import dev.darkv.fedorafamily.model.reasonText
+import dev.darkv.fedorafamily.net.AppRelease
 import dev.darkv.fedorafamily.net.Conn
+import dev.darkv.fedorafamily.net.newerVersion
 import dev.darkv.fedorafamily.net.cleanCode
 import dev.darkv.fedorafamily.ui.connText
 import androidx.compose.foundation.text.KeyboardOptions
@@ -196,8 +198,11 @@ fun statusLine(f: Family, kid: Kid): String {
 @Composable
 private fun Home(c: Controller, f: Family, link: String, note: String, open: (String) -> Unit) {
     val icons by c.icons.collectAsStateWithLifecycle()
+    val release by c.kidsRelease.collectAsStateWithLifecycle()
     val act = LocalActions.current
     var details by remember { mutableStateOf(false) }
+    var updateFor by remember { mutableStateOf<Kid?>(null) }
+    updateFor?.let { k -> release?.let { r -> UpdateDialog(c, f, k, r) { updateFor = null } } }
 
     LazyColumn(
         Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -304,7 +309,10 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     KidPicture(k.name, icons[kidPictureKey(k.id)], 46)
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                        Text(k.name, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(k.name, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                            if (c.admin) UpdateTag(k, release) { updateFor = k }
+                        }
                         Dim(statusLine(f, k))
                     }
                     Text("›", Modifier.padding(start = 8.dp).clearAndSetSemantics {}, fontSize = 26.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -601,4 +609,59 @@ private fun AllKids(title: String, text: String, onClick: () -> Unit) {
             Text("›", Modifier.padding(start = 8.dp).clearAndSetSemantics {}, fontSize = 26.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/** Whether [k]'s device runs an older Family Kids than [r], with no update on its way. */
+fun needsUpdate(k: Kid, r: AppRelease?) =
+    r != null && k.status != null && newerVersion(r.version, k.status!!.version) && !updating(k, r)
+
+fun updating(k: Kid, r: AppRelease?) = r != null && k.commands.any { it.url == r.url }
+
+/** Next to a kid's name: a newer Family Kids is out for their device, or on its way to it. */
+@Composable
+private fun UpdateTag(k: Kid, r: AppRelease?, onClick: () -> Unit) {
+    val busy = updating(k, r)
+    if (!busy && !needsUpdate(k, r)) return
+    Surface(
+        Modifier.padding(start = 8.dp).then(if (busy) Modifier else Modifier.clickable(onClick = onClick)),
+        shape = MaterialTheme.shapes.small,
+        color = if (busy) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primaryContainer,
+    ) {
+        Text(
+            if (busy) "Updating…" else "Update ${r!!.version}", Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            color = if (busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+    }
+}
+
+/** The admin approves a new Family Kids for one kid's device, or for every kid's device that needs it. */
+@Composable
+private fun UpdateDialog(c: Controller, f: Family, k: Kid, r: AppRelease, onDone: () -> Unit) {
+    val all = f.kids.filter { needsUpdate(it, r) }
+    fun update(kids: List<Kid>) {
+        for (kid in kids) c.send(Mutation.Install(kid.id, "Family Kids ${r.version}", url = r.url))
+        onDone()
+    }
+    val has = k.status?.version.orEmpty().ifEmpty { "an older version" }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Family Kids ${r.version}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("A new version of Family Kids is out. ${k.name}'s device has $has.")
+                Dim(
+                    "The device downloads it from GitHub and installs it. Tablets set up as device owner update by " +
+                        "themselves; on others someone taps Update on the tablet the first time.",
+                )
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                Button({ update(listOf(k)) }) { Text("Update ${k.name}") }
+                if (all.size > 1) TextButton({ update(all) }) { Text("Update all kids (${all.size})") }
+            }
+        },
+        dismissButton = { TextButton(onDone) { Text("Not now") } },
+    )
 }

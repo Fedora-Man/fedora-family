@@ -83,6 +83,8 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
   family), asking for a blocked app, saying they did a task, or having installed an app. Each has a one-tap answer.
 - **Kids**: each kid with their picture, today's time, **+15 min**, **+30 min** and **Lock now**. A message with
   **Undo** confirms each tap; bonus time goes out only after the 5 seconds to undo it have passed.
+- **Update** next to a kid's name, on the admin's phone, when a newer Family Kids is out. Tap it to update that kid's
+  device or every kid's at once (see [How do the kids' devices get updates?](#how-do-the-kids-devices-get-updates)).
 - **Rules for all kids**: apps, time and tasks that apply to every kid unless a kid has their own.
 - **Family**: the parents, the home hub, and the family's name.
 - A chip under the family's name shows the connection at a glance; tap it for the details, such as the address to
@@ -306,6 +308,20 @@ kids. The release codes free the kids' devices without any phone.
 
 No. Both install Family Parents: the first to start the family is the admin, the other joins with an invite code.
 (Before version 0.10 there were two apps; see [Upgrading from 0.9](#upgrading-from-09).)
+
+### How do the kids' devices get updates?
+
+The hubs (the home hub and the parents' phones) look for a new release on GitHub every few hours. When a kid's device
+has an older Family Kids, the admin's phone gets a notification and shows **Update** next to that kid's name. Tap it,
+then **Update** for that kid or **Update all kids**. Nothing updates until the admin says so.
+
+The kid's device then downloads the new version from GitHub and installs it over the old one, keeping the family and
+its rules. On a [device owner](#device-owner-the-strongest-protection) tablet that happens by itself; on other
+tablets Android may ask someone at the tablet to tap **Update**. While it runs the tag says **Updating…**, and the
+kid's activity shows how it went.
+
+Family Parents and the home hub are updated by hand: install the new APK on the phones, and see
+[Updating](family/docs/home-hub.md#updating) for the home hub.
 
 ### Does it work on Android TV?
 

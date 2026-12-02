@@ -3,6 +3,7 @@ package dev.darkv.fedorafamily.manage
 import android.net.Uri
 import dev.darkv.fedorafamily.model.Family
 import dev.darkv.fedorafamily.model.Mutation
+import dev.darkv.fedorafamily.net.AppRelease
 import dev.darkv.fedorafamily.net.Conn
 import kotlinx.coroutines.flow.StateFlow
 
@@ -24,4 +25,6 @@ interface Controller {
     val homeConn: StateFlow<Conn>
     /** Pairs the home hub at [address] that shows [code]. Admin only. */
     fun pairHome(address: String, code: String)
+    /** The newest Family Kids on GitHub, as the hubs last found it. */
+    val kidsRelease: StateFlow<AppRelease?>
 }

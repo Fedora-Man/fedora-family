@@ -10,6 +10,7 @@ import dev.darkv.fedorafamily.model.OpLog
 import dev.darkv.fedorafamily.model.Replica
 import dev.darkv.fedorafamily.model.policyFor
 import dev.darkv.fedorafamily.model.reasonText
+import dev.darkv.fedorafamily.net.AppRelease
 import dev.darkv.fedorafamily.net.CHUNK
 import dev.darkv.fedorafamily.net.DEFAULT_PORT
 import dev.darkv.fedorafamily.net.Frame
@@ -32,7 +33,9 @@ import dev.darkv.fedorafamily.net.b64
 import dev.darkv.fedorafamily.net.iconParts
 import dev.darkv.fedorafamily.net.inviteKey
 import dev.darkv.fedorafamily.net.newId
+import dev.darkv.fedorafamily.net.fetchKidsRelease
 import dev.darkv.fedorafamily.net.newInviteCode
+import dev.darkv.fedorafamily.net.newerVersion
 import dev.darkv.fedorafamily.net.randomBytes
 import dev.darkv.fedorafamily.net.unb64
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,6 +95,9 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
     private val iconFile = JsonFile(File(dir, "icons.json"), MapSerializer(String.serializer(), String.serializer())) { emptyMap() }
     val icons = MutableStateFlow(iconFile.load())
     val port = MutableStateFlow(0)
+    private val releaseFile = JsonFile(File(dir, "release.json"), AppRelease.serializer()) { AppRelease("", "") }
+    /** The newest Family Kids on GitHub, from this hub's own check or another copy's. Null until one is known. */
+    val kidsRelease = MutableStateFlow(releaseFile.load().takeIf { it.version.isNotEmpty() })
 
     protected val state get() = replica.state
     val isAdmin get() = role == HubRole.ADMIN
@@ -309,6 +315,13 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
         refresh()
         thread("hub-tcp") { serveTcp() }
         thread("hub-more") { host.listen(::serve) }
+        thread("hub-releases") {
+            Thread.sleep(30_000)
+            while (running) {
+                learnRelease(fetchKidsRelease())
+                Thread.sleep(6 * 3600_000L)
+            }
+        }
         thread("hub-ping") {
             var n = 0
             while (running) {
@@ -579,8 +592,24 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
     /** Who is connected here changed: the other copies hear it, and the kids it reaches. */
     private fun peersChanged() {
         val ids = peers.map { it.id }.filter { it.isNotEmpty() }.distinct()
-        for (p in peers) p.post { p.link.send(Msg.Online(ids - p.id)) }
+        val r = kidsRelease.value
+        for (p in peers) p.post { p.link.send(Msg.Online(ids - p.id, r)) }
         refresh()
+    }
+
+    /** A Family Kids release this hub heard of: kept if it is newer, passed on, and told to the admin. */
+    private fun learnRelease(found: AppRelease?) {
+        val r = found ?: return
+        if (r.version.isEmpty()) return
+        synchronized(this) {
+            val known = kidsRelease.value
+            if (known != null && !newerVersion(r.version, known.version)) return
+            kidsRelease.value = r
+            releaseFile.save(r)
+        }
+        peersChanged()
+        if (isAdmin && state.kids.any { k -> newerVersion(r.version, soft[k.id]?.status?.version.orEmpty()) })
+            host.attention("Family Kids ${r.version} is out", "Tap Update next to a kid's name in Family Parents to update their device.")
     }
 
     private fun fromPeer(s: Session, frame: Frame) {
@@ -630,6 +659,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
             is Msg.Online -> {
                 s.online = m.ids.toSet()
                 refresh()
+                if (m.kids != null) thread("hub-release") { learnRelease(m.kids) }
             }
             is Msg.KidState -> synchronized(this) {
                 val mine = soft[m.kid]

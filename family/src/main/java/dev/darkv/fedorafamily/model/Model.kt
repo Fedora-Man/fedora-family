@@ -86,6 +86,8 @@ data class KidStatus(
     /** The app is a device admin, so it can't be uninstalled from the device. */
     val guarded: Boolean = false,
     val at: Long = 0,
+    /** The version of Family Kids on the device; empty from versions before 0.14.0. */
+    val version: String = "",
 )
 
 @Serializable

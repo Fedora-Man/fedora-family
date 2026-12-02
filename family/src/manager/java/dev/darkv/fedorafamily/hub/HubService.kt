@@ -116,6 +116,7 @@ class HubController(private val ctx: Context) : Controller {
     override fun send(m: Mutation) = hub.mutate(m)
     override val homeConn = hub.home.conn
     override fun pairHome(address: String, code: String) = hub.pairHome(address, code)
+    override val kidsRelease = hub.kidsRelease
 
     override fun installApk(kid: String, uri: Uri, label: String) {
         note.value = "Preparing $label…"

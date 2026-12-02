@@ -7,7 +7,7 @@ plugins {
     application
 }
 
-version = "0.13.2"
+version = "0.14.0"
 
 // The family app's code that isn't Android: the model, the protocol, and the hub itself.
 sourceSets.main {
