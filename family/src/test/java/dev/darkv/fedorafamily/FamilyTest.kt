@@ -548,4 +548,22 @@ class FamilyTest {
         val f = Family().apply(Mutation.SetWeekend(listOf(6, 5)), true, "Dad", 0, "", { "x" })
         assertEquals(listOf(5, 6), f.weekend)
     }
+
+    @Test fun twoHubsWithDifferentKidPicturesAgreeInsteadOfSwapping() {
+        val w = { t: String, ta: Long, m: String?, ma: Long -> dev.darkv.fedorafamily.net.iconWins(t, ta, m, ma) }
+        // Both send theirs at the same moment, then pass on what they took: they must end up holding the same one.
+        for ((a, b) in listOf(("photo" to 0L) to ("buddy:🦊:ff" to 0L), ("photo" to 5L) to ("buddy:🦊:ff" to 3L), ("photo" to 1L) to ("buddy:🦊:ff" to 9L))) {
+            var x = a; var y = b
+            repeat(4) {
+                val toX = y; val toY = x
+                if (w(toX.first, toX.second, x.first, x.second)) x = toX
+                if (w(toY.first, toY.second, y.first, y.second)) y = toY
+            }
+            assertEquals(x, y)
+        }
+        assertEquals(true, w("photo", 9, "buddy:🦊:ff", 3))
+        assertEquals(false, w("buddy:🦊:ff", 3, "photo", 9))
+        assertEquals(false, w("old", 0, "new", 7))
+        assertEquals(true, w("anything", 0, null, 0))
+    }
 }

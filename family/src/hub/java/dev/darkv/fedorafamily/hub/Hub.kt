@@ -18,6 +18,7 @@ import dev.darkv.fedorafamily.net.HubHandshake
 import dev.darkv.fedorafamily.net.ICON_MAX
 import dev.darkv.fedorafamily.net.KID_PICTURE_SELF
 import dev.darkv.fedorafamily.net.kidPictureKey
+import dev.darkv.fedorafamily.net.iconWins
 import dev.darkv.fedorafamily.net.Link
 import dev.darkv.fedorafamily.net.MODE_AUTH
 import dev.darkv.fedorafamily.net.MODE_INVITE
@@ -94,6 +95,9 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
     /** App icons from the kids' devices, by package. Kept apart from the family, which travels on every change. */
     private val iconFile = JsonFile(File(dir, "icons.json"), MapSerializer(String.serializer(), String.serializer())) { emptyMap() }
     val icons = MutableStateFlow(iconFile.load())
+    /** When each icon came from a kid's device, so that copies of the family agree on the newest. */
+    private val iconAtFile = JsonFile(File(dir, "icon-times.json"), MapSerializer(String.serializer(), Long.serializer())) { emptyMap() }
+    private var iconAt = iconAtFile.load()
     val port = MutableStateFlow(0)
     private val releaseFile = JsonFile(File(dir, "release.json"), AppRelease.serializer()) { AppRelease("", "") }
     /** The newest Family Kids on GitHub, from this hub's own check or another copy's. Null until one is known. */
@@ -432,18 +436,32 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
         }
     }
 
+    /**
+     * Icons from a kid's device (with [at] null: they are new now) or from another hub, with the times it sent.
+     * Only newer ones are kept and passed on, and never back to [from].
+     */
     @Synchronized
-    private fun addIcons(add: Map<String, String>) {
-        val fresh = add.filter { (pkg, png) -> pkg.length <= 255 && png.length <= ICON_MAX && icons.value[pkg] != png }
+    private fun addIcons(add: Map<String, String>, at: Map<String, Long>?, from: Session? = null) {
+        val now = System.currentTimeMillis()
+        val times = HashMap<String, Long>()
+        val fresh = add.filter { (pkg, png) ->
+            if (pkg.length > 255 || png.length > ICON_MAX) return@filter false
+            val mineAt = iconAt[pkg] ?: 0
+            val t = if (at == null) maxOf(now, mineAt + 1) else at[pkg] ?: 0
+            iconWins(png, t, icons.value[pkg], mineAt).also { if (it) times[pkg] = t }
+        }
         if (fresh.isEmpty()) return
         icons.value = icons.value + fresh
+        iconAt = iconAt + times.filterValues { it > 0 }
         iconFile.save(icons.value)
-        for (p in peers) sendIcons(p, fresh)
+        iconAtFile.save(iconAt)
+        for (p in peers) if (p !== from) sendIcons(p, fresh)
     }
 
     /** In parts, so that no frame gets too big. */
-    private fun sendIcons(s: Session, all: Map<String, String>) = s.post {
-        for (part in iconParts(all)) s.link.send(Msg.Icons(part))
+    private fun sendIcons(s: Session, all: Map<String, String>) {
+        val at = iconAt
+        s.post { for (part in iconParts(all)) s.link.send(Msg.Icons(part, part.keys.mapNotNull { k -> at[k]?.let { k to it } }.toMap())) }
     }
 
     // ---- Kids' devices
@@ -504,7 +522,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
             }
             // App icons, and the kid's own picture filed under its id. A kid's device can't set another kid's picture.
             is Msg.Icons -> addIcons(m.icons.filterKeys { !it.startsWith("kid:") } +
-                listOfNotNull((m.icons[KID_PICTURE_SELF] ?: m.icons[kidPictureKey(s.id)])?.let { kidPictureKey(s.id) to it }))
+                listOfNotNull((m.icons[KID_PICTURE_SELF] ?: m.icons[kidPictureKey(s.id)])?.let { kidPictureKey(s.id) to it }), at = null)
             is Msg.Status -> kidChanged(s.id) { it.copy(status = m.status.copy(at = now)) }
             is Msg.Installed -> commit(Mutation.KidInstalled(s.id, m.app), name)
             is Msg.AskTime -> commit(Mutation.KidAskTime(s.id, m.minutes, m.reason), name)
@@ -677,7 +695,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
                 if (merged != mine || wasThere != k.online) tellKid(m.kid, except = s)
                 refresh()
             }
-            is Msg.Icons -> addIcons(m.icons)
+            is Msg.Icons -> addIcons(m.icons, m.at, from = s)
             is Msg.Files -> {
                 val wanted = state.kids.flatMap { it.commands }.map { it.fileId }.filter { it.isNotEmpty() }.toSet()
                 for (id in files()) if (id in wanted && id !in m.have && s.sending.add(id)) thread("hub-file") {

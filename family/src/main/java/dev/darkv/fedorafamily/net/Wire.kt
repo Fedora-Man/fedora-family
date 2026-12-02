@@ -48,6 +48,18 @@ const val KID_PICTURE_SELF = "kid:self"
 fun kidPictureKey(kid: String) = "kid:$kid"
 
 /** Splits icons into groups that each fit well inside one frame. */
+/**
+ * Whether an icon or kid's picture [theirs], from a kid's device at [theirsAt], replaces [mine] from [mineAt] (0 when
+ * not known). The newer one wins; at the same time the larger text, so two hubs that hold different ones agree
+ * instead of handing them back and forth for ever.
+ */
+fun iconWins(theirs: String, theirsAt: Long, mine: String?, mineAt: Long): Boolean = when {
+    mine == null -> true
+    theirs == mine -> false
+    theirsAt != mineAt -> theirsAt > mineAt
+    else -> theirs > mine
+}
+
 fun iconParts(icons: Map<String, String>): List<Map<String, String>> {
     val parts = mutableListOf<Map<String, String>>()
     var part = LinkedHashMap<String, String>()
@@ -149,9 +161,12 @@ sealed class Msg {
     @Serializable @SerialName("askApp")
     data class AskApp(val label: String, val pkg: String = "") : Msg()
 
-    /** App icons as small PNGs in base64, by package. From kids' devices to the hub, and from the hub to parents'. */
+    /**
+     * App icons as small PNGs in base64, by package. From kids' devices to the hub, and from the hub to parents'.
+     * Between hubs, [at] says when each one came from a kid's device, so that the newest wins everywhere; see [iconWins].
+     */
     @Serializable @SerialName("icons")
-    data class Icons(val icons: Map<String, String>) : Msg()
+    data class Icons(val icons: Map<String, String>, val at: Map<String, Long> = emptyMap()) : Msg()
     /** The hub asks a kid's device for the icons it doesn't have yet. */
     @Serializable @SerialName("wantIcons")
     data class WantIcons(val pkgs: List<String>) : Msg()
