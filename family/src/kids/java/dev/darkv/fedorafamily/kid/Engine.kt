@@ -70,6 +70,8 @@ data class KidData(
     /** A parent's update of this app that was handed to Android: the command, and the version it replaced. */
     val selfUpdate: String = "",
     val selfFrom: String = "",
+    /** The day of whoever isn't using the device now: the kid's while a guest is on it, the guest's otherwise. */
+    val otherDay: DayState = DayState(),
 )
 
 /** Why an app can't be opened right now, for the kid's screens. */
@@ -245,8 +247,9 @@ class Engine private constructor(private val ctx: Context) {
         }
         // The day's streak: a day that ends without the time running out adds one.
         val today = day.day
-        if (v.reason == Reason.LIMIT && !data.value.hitLimit && data.value.streakDay == today) data.value = data.value.copy(hitLimit = true).also(file::save)
-        if (data.value.streakDay != today) {
+        // A guest's day doesn't count towards the kid's streak.
+        if (!policy.guest && v.reason == Reason.LIMIT && !data.value.hitLimit && data.value.streakDay == today) data.value = data.value.copy(hitLimit = true).also(file::save)
+        if (!policy.guest && data.value.streakDay != today) {
             val dd = data.value
             val streak = if (dd.streakDay.isEmpty()) 0 else if (dd.hitLimit) 0 else dd.streak + 1
             data.value = dd.copy(streak = streak, streakDay = today, hitLimit = v.reason == Reason.LIMIT).also(file::save)
@@ -422,9 +425,17 @@ class Engine private constructor(private val ctx: Context) {
                     val done = data.value.done.filter { (id, d) -> m.policy.commands.any { it.id == id } || now - d.at < 7 * 86_400_000L }
                         .entries.sortedByDescending { it.value.at }.take(200).associate { it.key to it.value }
                     // Once the hub has a rule for an app, that rule takes over from the hold.
-                    answered(data.value.policy, m.policy)
+                    // Parents' answers are the kid's, not a guest's.
+                    if ((data.value.policy?.guest ?: false) != m.policy.guest) answer.value = null
+                    else if (!m.policy.guest) answered(data.value.policy, m.policy)
                     Lang.arabic = m.policy.lang == "ar"
-                    data.value = data.value.copy(policy = m.policy, done = done, held = data.value.held.filter { it !in m.policy.rules }.toSet())
+                    // Guest mode on or off: the guest's time and the kid's are kept apart, and each comes back as it was.
+                    val d0 = data.value
+                    val swap = (d0.policy?.guest ?: false) != m.policy.guest
+                    data.value = d0.copy(
+                        policy = m.policy, done = done, held = d0.held.filter { it !in m.policy.rules }.toSet(),
+                        day = if (swap) d0.otherDay else d0.day, otherDay = if (swap) d0.day else d0.otherDay,
+                    )
                     file.save(data.value)
                     lastTick = 0
                 }

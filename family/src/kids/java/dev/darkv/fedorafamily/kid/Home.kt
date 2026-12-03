@@ -258,7 +258,7 @@ class HomeActivity : ComponentActivity() {
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Header(look, policy, v, data.day.usedSec, mood(v, recent, data.streak), little) { picking = true }
+                    Header(look, policy, v, data.day.usedSec, mood(v, recent, if (policy?.guest == true) 0 else data.streak), little) { picking = true }
                     if (recent != null) Banner("💬", recent.text) { engine.answer.value = null }
                     if (v.locked) Resting(v.reason, v.unlockAt, minute)
                     else if (learnLeft > 0) Banner("📚", tx("Learn ${kidDuration(learnLeft)} more to open Play and Watch", "تعلّم ${kidDuration(learnLeft)} أخرى لتفتح اللعب والمشاهدة"))
@@ -267,7 +267,7 @@ class HomeActivity : ComponentActivity() {
                             startActivity(Intent(this@HomeActivity, MainActivity::class.java))
                         }
                         if (policy != null && policy.chores.isNotEmpty()) Pill("⭐", if (little) "" else tx("Earn time", "اربح وقتًا")) { earning = true }
-                        if (data.streak >= 2) Text("🔥 ${data.streak}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        if (data.streak >= 2 && policy?.guest != true) Text("🔥 ${data.streak}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     }
                     if (shelves.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Tab("⭐", if (little) "" else tx("All", "الكل"), shown == null) { tab = null }
@@ -312,7 +312,7 @@ class HomeActivity : ComponentActivity() {
         }
         if (picking) BuddyPicker(look) { picking = false }
         if (earning && policy != null) EarnSheet(engine, policy) { earning = false }
-        if (!look.chosen && joined && !picking) LaunchOnce { picking = true }
+        if (!look.chosen && joined && !picking && policy?.guest != true) LaunchOnce { picking = true }
     }
 
     private fun shelfName(g: AppGroup) = when (g) {
@@ -339,16 +339,19 @@ class HomeActivity : ComponentActivity() {
 
     @Composable
     private fun Header(look: Look, policy: KidPolicy?, v: Verdict, usedSec: Int, mood: String, little: Boolean, onBuddy: () -> Unit) {
-        val accent = Look.COLORS[look.color]
-        val name = policy?.name
+        // A guest gets a wave instead of the kid's buddy or photo, and can't change the kid's.
+        val guest = policy?.guest == true
+        val accent = if (guest) Look.COLORS[2] else Look.COLORS[look.color]
+        val name = if (guest) tx("guest", "ضيفنا") else policy?.name
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box {
                 Surface(
-                    Modifier.size(84.dp).clip(CircleShape).clickable(onClick = onBuddy), shape = CircleShape,
+                    Modifier.size(84.dp).clip(CircleShape).clickable(enabled = !guest, onClick = onBuddy), shape = CircleShape,
                     color = accent.copy(alpha = 0.25f), border = androidx.compose.foundation.BorderStroke(3.dp, accent),
                 ) {
                     val photo = look.photo
-                    if (photo != null) Image(photo, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+                    if (guest) Box(contentAlignment = Alignment.Center) { Text("👋", fontSize = 46.sp) }
+                    else if (photo != null) Image(photo, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
                     else Box(contentAlignment = Alignment.Center) { Text(Look.BUDDIES[look.buddy], fontSize = 46.sp) }
                 }
                 if (policy != null) Text(mood, Modifier.align(Alignment.BottomEnd), fontSize = 26.sp)

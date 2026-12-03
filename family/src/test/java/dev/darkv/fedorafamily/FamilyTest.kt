@@ -566,4 +566,34 @@ class FamilyTest {
         assertEquals(false, w("old", 0, "new", 7))
         assertEquals(true, w("anything", 0, null, 0))
     }
+
+    @Test fun guestModeStartsFromTheKidsAppsAndGivesTheKidEverythingBack() {
+        var f = family().go(Mutation.SetFamilyApp("yt", AppRule(AppMode.ALLOWED, 60)))
+            .go(Mutation.SetKidApp("k1", "game", AppRule(AppMode.ALLOWED)))
+            .go(Mutation.SetChore(dev.darkv.fedorafamily.model.Chore("c", "Tidy", 15)))
+            .go(Mutation.AddBonus("k1", 20))
+        val kidPolicy = f.policyFor(f.kids[0])
+        // Changing the guest's apps while it is off changes nothing for the kid.
+        f = f.go(Mutation.SetGuestApp("k1", "game", AppRule(AppMode.BLOCKED)), admin = false)
+        assertEquals(kidPolicy, f.policyFor(f.kids[0]))
+
+        f = f.go(Mutation.SetGuest("k1", true), admin = false)
+        var p = f.policyFor(f.kids[0])
+        assertTrue(p.guest)
+        assertEquals(AppRule(AppMode.ALLOWED, 60), p.ruleFor("yt"))
+        assertEquals(AppMode.BLOCKED, p.ruleFor("game").mode)
+        assertTrue(p.grants.isEmpty() && p.chores.isEmpty())
+        // Bonus time while a guest is on the device is the guest's.
+        f = f.go(Mutation.AddBonus("k1", 15))
+        assertEquals(listOf(15), f.policyFor(f.kids[0]).grants.map { it.minutes })
+        assertEquals(listOf(20), f.kids[0].grants.map { it.minutes })
+
+        f = f.go(Mutation.SetGuest("k1", false))
+        p = f.policyFor(f.kids[0])
+        assertEquals(kidPolicy, p)
+        // The guest's changes stay for next time, without the bonus.
+        f = f.go(Mutation.SetGuest("k1", true))
+        assertEquals(AppMode.BLOCKED, f.policyFor(f.kids[0]).ruleFor("game").mode)
+        assertTrue(f.policyFor(f.kids[0]).grants.isEmpty())
+    }
 }

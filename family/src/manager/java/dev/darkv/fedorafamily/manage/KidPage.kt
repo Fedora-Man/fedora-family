@@ -81,6 +81,7 @@ import dev.darkv.fedorafamily.model.minutesText
 import dev.darkv.fedorafamily.model.playId
 import dev.darkv.fedorafamily.model.daysFor
 import dev.darkv.fedorafamily.model.ruleFor
+import dev.darkv.fedorafamily.model.guestRuleFor
 import dev.darkv.fedorafamily.net.releaseCode
 import dev.darkv.fedorafamily.ui.DAYS
 import dev.darkv.fedorafamily.ui.weekOrder
@@ -106,7 +107,7 @@ fun KidPage(c: Controller, f: Family, kid: Kid, note: String, onBack: () -> Unit
         // Each tab as wide as its name, scrolling sideways when they don't fit, so no name is ever cut short on a
         // narrow phone or with large text.
         androidx.compose.material3.PrimaryScrollableTabRow(tab, containerColor = Color.Transparent, edgePadding = 4.dp) {
-            listOf("Today", "Time", "Apps", "Install", "Settings").forEachIndexed { i, t ->
+            listOf("Today", "Time", "Apps", "Guest", "Install", "Settings").forEachIndexed { i, t ->
                 Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1, softWrap = false) })
             }
         }
@@ -114,7 +115,8 @@ fun KidPage(c: Controller, f: Family, kid: Kid, note: String, onBack: () -> Unit
             0 -> TodayTab(c, f, kid)
             1 -> TimeTab(c, f, kid)
             2 -> AppsTab(c, f, kid)
-            3 -> InstallTab(c, kid, note)
+            3 -> GuestTab(c, f, kid)
+            4 -> InstallTab(c, kid, note)
             else -> SettingsTab(c, kid, onBack)
         }
     }
@@ -134,6 +136,17 @@ private fun TodayTab(c: Controller, f: Family, kid: Kid) {
     val limit = if (rule.limitMin < 0) -1 else (rule.limitMin + (if (fresh) s!!.bonusMin else 0)) * 60
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = gap) {
+        if (kid.guest.on) item {
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("👋 Guest mode is on", fontWeight = FontWeight.SemiBold)
+                        Dim("The time below is the guest's. ${kid.name}'s own day comes back when you turn it off.")
+                    }
+                    TextButton({ c.send(Mutation.SetGuest(kid.id, false)) }) { Text("Turn off") }
+                }
+            }
+        }
         item {
             Panel {
                 Text(duration(used).replaceFirstChar { it.uppercase() }, fontSize = 34.sp, fontWeight = FontWeight.Bold)
@@ -445,6 +458,89 @@ private fun AppsTab(c: Controller, f: Family, kid: Kid) {
             onUninstall = { c.send(Mutation.Uninstall(kid.id, pkg, app.label)); editing = null },
             group = f.groups[pkg] ?: app.group ?: AppGroup.PLAY,
             onGroup = { c.send(Mutation.SetAppGroup(pkg, it)) },
+        )
+    }
+}
+
+/**
+ * Guest mode: a friend or sibling uses the kid's device. It starts from the kid's apps; each can be changed for the
+ * guest alone, and the kid's own rules, time and requests stay as they are.
+ */
+@Composable
+private fun GuestTab(c: Controller, f: Family, kid: Kid) {
+    var query by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<String?>(null) }
+    var resetting by remember { mutableStateOf(false) }
+    val g = kid.guest
+    fun blocked(pkg: String) = f.guestRuleFor(kid, pkg).mode == AppMode.BLOCKED
+    val apps = kid.installed.filter { query.isBlank() || it.label.contains(query.trim(), true) }
+        .sortedWith(compareBy({ blocked(it.pkg) }, { it.label.lowercase() }))
+    val icons by c.icons.collectAsStateWithLifecycle()
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item {
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Guest mode", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                        Dim(if (g.on) "On: a guest is using ${kid.name}'s device." else "Off: the device is ${kid.name}'s.")
+                    }
+                    androidx.compose.material3.Switch(g.on, { c.send(Mutation.SetGuest(kid.id, it)) })
+                }
+                Dim(
+                    "For a friend or a sibling using ${kid.name}'s device. The guest gets ${kid.name}'s apps, except the ones " +
+                        "you change below, and the same hours. The guest's time is counted apart, and bonus time you give " +
+                        "while it is on is the guest's. ${kid.name}'s own time, rules and requests stay as they are and come back " +
+                        "when you turn it off. Only parents can turn it on or off.",
+                )
+            }
+        }
+        item { SectionTitle("The guest's apps") }
+        if (kid.installed.isEmpty()) item { Dim("The list of apps arrives when ${kid.name}'s device connects.") }
+        else {
+            item {
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search ${kid.installed.size} apps") }, singleLine = true)
+            }
+            if (g.apps.isNotEmpty()) item {
+                TextButton({ resetting = true }, contentPadding = PaddingValues(0.dp)) { Text("Use ${kid.name}'s apps again (${g.apps.size} changed)") }
+            }
+        }
+        items(apps, key = { it.pkg }) { a ->
+            val text = ruleText(f.guestRuleFor(kid, a.pkg)) + if (g.apps[a.pkg] == null) " · as ${kid.name}" else " · for the guest"
+            AppRow(a, text, null, blocked(a.pkg), icons[a.pkg]) { editing = a.pkg }
+        }
+    }
+    if (resetting) AlertDialog(
+        onDismissRequest = { resetting = false },
+        title = { Text("Use ${kid.name}'s apps again?") },
+        text = { Text("The guest gets the same apps as ${kid.name}, and the changes made for the guest go.") },
+        confirmButton = {
+            TextButton({ for (p in g.apps.keys) c.send(Mutation.SetGuestApp(kid.id, p, null)); resetting = false }) { Text("Use ${kid.name}'s") }
+        },
+        dismissButton = { TextButton({ resetting = false }) { Text("Cancel") } },
+    )
+    editing?.let { pkg ->
+        val app = kid.installed.firstOrNull { it.pkg == pkg } ?: AppInfo(pkg, pkg)
+        val kidRule = f.ruleFor(kid, pkg)
+        val own = g.apps[pkg]
+        fun set(r: AppRule?) { c.send(Mutation.SetGuestApp(kid.id, pkg, r)); editing = null }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text(app.label) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Dim("For the guest only. For ${kid.name} it stays ${ruleText(kidRule).lowercase()}.")
+                    for ((label, r) in listOf(
+                        "As ${kid.name}: ${ruleText(kidRule).lowercase()}" to null,
+                        "Allowed" to AppRule(AppMode.ALLOWED),
+                        "Blocked" to AppRule(AppMode.BLOCKED),
+                    )) Row(Modifier.fillMaxWidth().clickable { set(r) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.RadioButton(if (r == null) own == null else own?.mode == r.mode, { set(r) })
+                        Text(label)
+                    }
+                }
+            },
+            confirmButton = { TextButton({ editing = null }) { Text("Done") } },
         )
     }
 }

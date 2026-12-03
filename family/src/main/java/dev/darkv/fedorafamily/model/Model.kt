@@ -153,6 +153,20 @@ data class Kid(
     val claims: List<Claim> = emptyList(),
     /** Tasks a parent said yes to, by day, to show as done. Only recent ones are kept. */
     val earned: List<Claim> = emptyList(),
+    /** Someone else using this kid's device, as a parent set it up. The kid's own settings stay as they are. */
+    val guest: Guest = Guest(),
+)
+
+/**
+ * Guest mode on a kid's device, for a friend or a sibling. Only a parent turns it on or off. While [on], the device
+ * follows the kid's rules except where [apps] says otherwise for the guest, counts the guest's time apart from the
+ * kid's, and [grants] are the guest's bonus. Turning it off brings back the kid's own day as it was.
+ */
+@Serializable
+data class Guest(
+    val on: Boolean = false,
+    val apps: Map<String, AppRule> = emptyMap(),
+    val grants: List<Grant> = emptyList(),
 )
 
 @Serializable
@@ -239,6 +253,8 @@ data class KidPolicy(
     /** Tasks done today waiting for a parent, and tasks a parent said yes to today, by chore id. */
     val claimed: List<String> = emptyList(),
     val earned: List<String> = emptyList(),
+    /** A guest is using the device: see [Guest]. The device keeps the guest's time apart from the kid's. */
+    val guest: Boolean = false,
 )
 
 /** A kid device's own count for one day. */

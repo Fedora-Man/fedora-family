@@ -208,7 +208,7 @@ class LockActivity : ComponentActivity() {
                 for ((label, intent) in always) OutlinedButton({ try { startActivity(intent) } catch (_: Exception) {} }) { Text(label) }
             }
         }
-        if (v.reason != Reason.PARENT && v.reason != Reason.OFFLINE && v.reason != Reason.BREAK) Panel { AskTime(engine, policy) }
+        if (policy?.guest != true && v.reason != Reason.PARENT && v.reason != Reason.OFFLINE && v.reason != Reason.BREAK) Panel { AskTime(engine, policy) }
         if (policy != null && policy.chores.isNotEmpty() && v.reason != Reason.OFFLINE) Panel {
             Text(tx("⭐ Earn time", "⭐ اربح وقتًا"), fontWeight = FontWeight.SemiBold)
             EarnList(engine, policy)
@@ -244,14 +244,15 @@ class LockActivity : ComponentActivity() {
         Text(emoji, fontSize = 56.sp)
         Text(title, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Dim(text, align = TextAlign.Center)
-        if (why == AppWhy.NOT_ALLOWED && pkg.isNotEmpty()) {
+        // A guest can't ask in the kid's name.
+        if (why == AppWhy.NOT_ALLOWED && pkg.isNotEmpty() && policy?.guest != true) {
             if (asked) Text(tx("👀 You asked. Waiting for a parent.", "👀 طلبت. ننتظر أحد الوالدين."), color = MaterialTheme.colorScheme.primary)
             else FilledTonalButton({
                 if (engine.askApp(app, pkg)) asked = true
                 else note = tx("Your parents can't be reached right now.", "لا يمكن الوصول إلى والديك الآن.")
             }) { Text(tx("Ask a parent", "اطلب من والديك")) }
         }
-        if (why == AppWhy.DONE_TODAY) Panel { AskTime(engine, policy) }
+        if (why == AppWhy.DONE_TODAY && policy?.guest != true) Panel { AskTime(engine, policy) }
         if (note.isNotEmpty()) Dim(note, align = TextAlign.Center)
         Button(home) { Text(tx("OK", "حسنًا")) }
     }
@@ -410,7 +411,7 @@ class MainActivity : ComponentActivity() {
         val d = engine.device
         val trouble = remember(beat) { !d.watching || !d.batteryFree || !d.usageAccess }
 
-        Text(tx("Hi", "مرحبًا") + " ${policy?.name ?: engine.client.config.value.name}", Modifier.padding(top = 20.dp), fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text(tx("Hi", "مرحبًا") + " ${if (policy?.guest == true) tx("guest", "ضيفنا") else policy?.name ?: engine.client.config.value.name}", Modifier.padding(top = 20.dp), fontSize = 30.sp, fontWeight = FontWeight.Bold)
         // A dot, not a technical message: the details are for grown-ups.
         Dim(
             if (conn is Conn.Online) tx("🟢 Connected to your family", "🟢 متصل بعائلتك")
@@ -433,8 +434,8 @@ class MainActivity : ComponentActivity() {
                         (if (rule.limitMin >= 0) tx(" of ${kidMinutes(rule.limitMin + data.day.bonusMin)}", " من ${kidMinutes(rule.limitMin + data.day.bonusMin)}") else "") +
                         tx(" · open ${clock(rule.open)}–${clock(rule.close)}", " · مفتوح ${clock(rule.open)}–${clock(rule.close)}"),
                 )
-                if (data.streak >= 2) Text(tx("🔥 ${data.streak} days in a row without running out of time", "🔥 ${data.streak} أيام متتالية دون نفاد الوقت"))
-                if (v.reason != Reason.PARENT && v.reason != Reason.OFFLINE && v.reason != Reason.BREAK) AskTime(engine, policy)
+                if (data.streak >= 2 && !policy.guest) Text(tx("🔥 ${data.streak} days in a row without running out of time", "🔥 ${data.streak} أيام متتالية دون نفاد الوقت"))
+                if (!policy.guest && v.reason != Reason.PARENT && v.reason != Reason.OFFLINE && v.reason != Reason.BREAK) AskTime(engine, policy)
             }
             if (policy.chores.isNotEmpty()) {
                 SectionTitle(tx("⭐ Earn time", "⭐ اربح وقتًا"))

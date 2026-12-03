@@ -15,7 +15,20 @@ fun Family.daysFor(kid: Kid): List<DayRule> = kid.days ?: days
 /** This kid's breaks: their own, else the family's. */
 fun Family.breaksFor(kid: Kid): BreakRule = kid.breaks ?: breaks
 
-fun Family.policyFor(kid: Kid) = KidPolicy(
+/** The rule for [pkg] for a guest on this kid's device: the guest's own, else the kid's. */
+fun Family.guestRuleFor(kid: Kid, pkg: String): AppRule = kid.guest.apps[pkg] ?: ruleFor(kid, pkg)
+
+/** What the device follows: the kid's rules, or the guest's while guest mode is on, with nothing of the kid's own. */
+fun Family.policyFor(kid: Kid): KidPolicy {
+    val p = kidPolicy(kid)
+    if (!kid.guest.on) return p
+    return p.copy(
+        rules = p.rules + kid.guest.apps, grants = kid.guest.grants, wishes = emptyList(), learnFirst = 0,
+        timeRequest = null, chores = emptyList(), claimed = emptyList(), earned = emptyList(), guest = true,
+    )
+}
+
+private fun Family.kidPolicy(kid: Kid) = KidPolicy(
     name = kid.name,
     family = name,
     days = daysFor(kid),
@@ -171,6 +184,10 @@ sealed class Mutation {
     /** Where [pkg] sits on the kids' home screens; null goes back to the device's guess. */
     @Serializable data class SetAppGroup(val pkg: String, val group: AppGroup?) : Mutation()
     @Serializable data class SetKidApp(val kid: String, val pkg: String, val rule: AppRule?) : Mutation()
+    /** Guest mode on the kid's device, on or off. */
+    @Serializable data class SetGuest(val kid: String, val on: Boolean) : Mutation()
+    /** [pkg]'s rule for a guest; null follows the kid's. */
+    @Serializable data class SetGuestApp(val kid: String, val pkg: String, val rule: AppRule?) : Mutation()
     /** Without [kid], the hours for all kids. For one kid, [days] null means follow the hours for all kids. */
     @Serializable data class SetDays(val kid: String? = null, val days: List<DayRule>? = null) : Mutation()
     /** The days of the family's weekend, Monday 0. */
@@ -293,6 +310,13 @@ fun Family.apply(
         is Mutation.SetAppGroup -> copy(groups = groups.with(m.pkg, m.group))
         // Deciding about an app also answers the kid's request for it.
         is Mutation.SetKidApp -> withKid(m.kid) { it.copy(apps = it.apps.with(m.pkg, m.rule), appRequests = it.appRequests.filter { a -> a.pkg != m.pkg }) }
+        is Mutation.SetGuest -> withKid(m.kid) {
+            if (it.guest.on == m.on) it
+            // The guest's bonus is for that visit only.
+            else it.copy(guest = it.guest.copy(on = m.on, grants = emptyList()))
+                .logged(now, if (m.on) "$who turned guest mode on" else "$who turned guest mode off")
+        }
+        is Mutation.SetGuestApp -> withKid(m.kid) { it.copy(guest = it.guest.copy(apps = it.guest.apps.with(m.pkg, m.rule))) }
         is Mutation.SetDays -> {
             val days = m.days?.let { list ->
                 if (list.size != 7) return this
@@ -319,9 +343,13 @@ fun Family.apply(
         }
         is Mutation.AddBonus -> if (m.minutes <= 0) this else withKid(m.kid) {
             val label = m.pkg?.let { p -> m.label.ifBlank { p } }
-            it.copy(
+            val grant = Grant(newId(), today, m.minutes.coerceAtMost(24 * 60), m.pkg)
+            // While a guest uses the device, bonus time is the guest's, and the kid's own stays as it was.
+            if (it.guest.on) it.copy(guest = it.guest.copy(grants = it.guest.grants.filter { g -> g.day == today } + grant))
+                .logged(now, "$who gave the guest ${minutesText(m.minutes)} bonus" + (label?.let { l -> " for $l" } ?: ""))
+            else it.copy(
                 // Bonus from earlier days no longer counts and can go.
-                grants = it.grants.filter { g -> g.day == today } + Grant(newId(), today, m.minutes.coerceAtMost(24 * 60), m.pkg),
+                grants = it.grants.filter { g -> g.day == today } + grant,
                 timeRequest = if (m.pkg == null) null else it.timeRequest,
             ).logged(now, "$who gave ${minutesText(m.minutes)} bonus" + (label?.let { l -> " for $l" } ?: ""))
         }

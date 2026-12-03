@@ -171,7 +171,7 @@ fun statusLine(f: Family, kid: Kid): String {
     val today = LocalDate.now()
     val used = if (s.day == today.toString()) s.usedSec else 0
     val limit = f.daysFor(kid).getOrNull(dayIndex(today))?.limitMin ?: -1
-    val usedText = "Used ${duration(used)}" + if (limit >= 0) " of ${minutesText(limit + s.bonusMin)}" else " today"
+    val usedText = (if (kid.guest.on) "Guest used " else "Used ") + duration(used) + if (limit >= 0) " of ${minutesText(limit + s.bonusMin)}" else " today"
     val state = when {
         kid.locked -> "Locked by a parent"
         !s.locked -> usedText
@@ -311,6 +311,7 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(k.name, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                            if (k.guest.on) GuestTag()
                             if (c.admin) UpdateTag(k, release) { updateFor = k }
                         }
                         Dim(statusLine(f, k))
@@ -618,6 +619,17 @@ fun needsUpdate(k: Kid, r: AppRelease?) =
 fun updating(k: Kid, r: AppRelease?) = r != null && k.commands.any { it.url == r.url }
 
 /** Next to a kid's name: a newer Family Kids is out for their device, or on its way to it. */
+/** Shows that a guest is using the kid's device. */
+@Composable
+fun GuestTag() {
+    Surface(Modifier.padding(start = 8.dp), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
+        Text(
+            "👋 Guest", Modifier.padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+    }
+}
+
 @Composable
 private fun UpdateTag(k: Kid, r: AppRelease?, onClick: () -> Unit) {
     val busy = updating(k, r)

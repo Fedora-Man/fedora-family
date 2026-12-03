@@ -122,6 +122,11 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
   again once it's back in touch. For a trip, allow it **Offline for 2 h** or **Always allow**.
 - **Split screen and pop-up windows** are switched off on kids' devices, since they would let one app hide beside
   another. Picture-in-picture video still works.
+- **Guest mode.** When a friend or a sibling uses a kid's device, turn on **Guest mode** in the kid's **Guest** tab.
+  The guest gets the kid's apps and hours, except the apps you change for the guest there. The guest's time is
+  counted apart from the kid's, and bonus time given meanwhile is the guest's. The kid's tasks, requests, streak and
+  picture are hidden. Turn it off (there, or **Turn off** on the kid's **Today** tab) and the kid's own day comes
+  back exactly as it was. Only parents can turn it on or off.
 
 ## What the kid sees
 
@@ -308,6 +313,12 @@ kids. The release codes free the kids' devices without any phone.
 
 No. Both install Family Parents: the first to start the family is the admin, the other joins with an invite code.
 (Before version 0.10 there were two apps; see [Upgrading from 0.9](#upgrading-from-09).)
+
+### Can a friend use my kid's tablet?
+
+Yes: turn on **Guest mode** in that kid's **Guest** tab in Family Parents. The tablet greets the guest, shows the
+kid's apps minus any you blocked for the guest, and keeps the guest's time apart, so it doesn't use up the kid's.
+Turn it off when the friend leaves, and everything is the kid's again. The kid can't turn it on or off.
 
 ### How do the kids' devices get updates?
 
