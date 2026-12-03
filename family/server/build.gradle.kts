@@ -7,7 +7,7 @@ plugins {
     application
 }
 
-version = "0.15.0"
+version = "0.15.1"
 
 // The family app's code that isn't Android: the model, the protocol, and the hub itself.
 sourceSets.main {
@@ -35,6 +35,9 @@ dependencies {
     runtimeOnly("org.slf4j:slf4j-nop:2.0.7")
     testImplementation(libs.junit)
 }
+
+// The hub's version, for its status page.
+tasks.jar { manifest { attributes("Implementation-Version" to project.version) } }
 
 application {
     applicationName = "familyhub"

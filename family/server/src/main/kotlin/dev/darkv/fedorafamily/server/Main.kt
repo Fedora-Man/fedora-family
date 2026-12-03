@@ -48,12 +48,15 @@ fun main() {
     hub.start()
     while (hub.port.value == 0) Thread.sleep(50)
     val where = fixed.ifEmpty { hub.addresses() }.joinToString(" or ") { "$it:${hub.port.value}" }
-    host.log("Fedora Family home hub at $where")
+    host.log("Fedora Family home hub $VERSION at $where")
     if (!hub.paired) host.log("Not paired yet. In Family Parents open Parents and home hub, tap Add a home hub, then type this address and the code ${hub.code}")
     else host.log("Paired. Family: ${hub.familyNow()?.name ?: "(waiting for the admin's device)"}")
     status(hub, webPort)
     Thread.currentThread().join()
 }
+
+/** This hub's version, from its jar; "unknown" when run from the build's classes. */
+val VERSION: String = HomeHub::class.java.`package`?.implementationVersion ?: "unknown"
 
 /** A small page for the NAS's dashboard: the code to pair with, or how the family is doing. No names or rules. */
 private fun status(hub: HomeHub, port: Int) {
@@ -79,6 +82,7 @@ private fun status(hub: HomeHub, port: Int) {
                 append("<p>Family hub is on.</p><p>Kids' devices connected: $kidsOn of ${f.kids.size}<br>")
                 append("Parents' devices connected: $parentsOn of ${1 + f.parents.size}</p>")
             }
+            append("<p style='opacity:.6;font-size:14px'>Version ${VERSION}</p>")
         }.toByteArray()
         x.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
         x.sendResponseHeaders(200, body.size.toLong())
