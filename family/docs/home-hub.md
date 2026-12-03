@@ -37,11 +37,18 @@ as on the kids' devices.
 
 ### On ZimaOS
 
-1. Open **Files** and make a folder for the hub, for example `AppData/fedora-family-hub`.
-2. In ZimaOS's apps screen, add a custom app and import `compose.yml` (paste its contents, or pick the file).
-   Point its `./data` folder at the folder you made, and install.
+Use [`zimaos.yml`](../server/zimaos.yml) instead of `compose.yml`: it is the same hub, with a tile on the ZimaOS
+dashboard that opens its status page. Set its `TZ` line as above, then:
 
-   Or, over SSH: put `compose.yml` in the folder and run `sudo docker compose up -d` in it.
+1. Open **App Store**, tap **Custom App** (the **+** at the top), and import `zimaos.yml` (pick the file, or paste
+   its contents).
+2. Install. **Fedora Family Hub** appears on the dashboard; the family is kept in
+   `/DATA/AppData/fedora-family-hub/data`.
+
+If the hub already runs from a folder with `sudo docker compose up -d`, move it over without pairing again: in that
+folder run `sudo docker compose down`, then
+`sudo mkdir -p /DATA/AppData/fedora-family-hub && sudo cp -a data /DATA/AppData/fedora-family-hub/`, and install
+`zimaos.yml` as above.
 
 ### On Proxmox
 
@@ -124,8 +131,11 @@ sudo docker compose pull
 sudo docker compose up -d
 ```
 
-The `data/` folder, and with it the family and the pairing, stays as it is. On ZimaOS you can also update the app
-from its screen.
+The `data/` folder, and with it the family and the pairing, stays as it is.
+
+On ZimaOS, if you installed `zimaos.yml`: open the tile's menu on the dashboard, choose **Settings**, and **Save**
+without changing anything. ZimaOS fetches the newest hub and restarts it. Over SSH,
+`sudo docker pull ghcr.io/fedora-man/fedora-family-hub:latest` and then restarting the app does the same.
 
 ## Removing it
 

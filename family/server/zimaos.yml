@@ -1,0 +1,44 @@
+# Fedora Family home hub for ZimaOS, with its own tile on the dashboard. In ZimaOS open App Store, choose Custom App
+# (the + at the top), import this file, and install. The family is kept in /DATA/AppData/fedora-family-hub/data.
+# To update: open the app's settings on the dashboard and save them again (it fetches the newest hub), or over SSH
+#   sudo docker pull ghcr.io/fedora-man/fedora-family-hub:latest   and restart the app.
+name: fedora-family-hub
+services:
+  hub:
+    image: ghcr.io/fedora-man/fedora-family-hub:latest
+    pull_policy: always
+    container_name: fedora-family-hub
+    restart: unless-stopped
+    # The host's network, so the kids' devices find it over mDNS, as they find a parent's phone.
+    network_mode: host
+    environment:
+      # The hub's day starts at midnight here, as on the kids' devices.
+      TZ: Etc/UTC       # your time zone, such as Europe/London
+      # When the NAS has several addresses, the one(s) to announce on, comma-separated:
+      # HUB_ADDRESS: 192.168.1.10
+    volumes:
+      - /DATA/AppData/fedora-family-hub/data:/data
+
+# What ZimaOS shows: the tile opens the hub's status page, with the pairing code.
+x-casaos:
+  id: io.github.fedora-man.fedora-family-hub
+  main: hub
+  index: /
+  port_map: "47616"
+  scheme: http
+  icon: https://raw.githubusercontent.com/Fedora-Man/fedora-family/main/family/docs/hub-icon.png
+  category: Utilities
+  author: Fedora-Man
+  developer: Fedora-Man
+  architectures:
+    - amd64
+    - arm64
+  title:
+    en_US: Fedora Family Hub
+    en_us: Fedora Family Hub
+  tagline:
+    en_US: Keeps the kids' devices in touch with the parents
+    en_us: Keeps the kids' devices in touch with the parents
+  description:
+    en_US: The home hub for Fedora Family. Kids' tablets and parents' phones meet here, even when the parents are away.
+    en_us: The home hub for Fedora Family. Kids' tablets and parents' phones meet here, even when the parents are away.
