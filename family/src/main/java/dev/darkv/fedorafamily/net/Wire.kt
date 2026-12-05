@@ -98,6 +98,40 @@ fun inviteKey(code: String) = sha256("fedora-family-invite:${cleanCode(code)}".t
 fun releaseCode(secret: String) =
     b64(hmac(unb64(secret), "release".toByteArray())).uppercase().filter { it in CODE_ALPHABET }.take(8)
 
+/** How long a parent can unlock a kid's device for with an emergency code, in minutes. */
+val EMERGENCY_CHOICES = listOf(30, 60, 120)
+/** A code works for this many minutes after a parent made it. */
+const val EMERGENCY_VALID_MIN = 30
+/** How far the kid's clock may be off from the parent's, in minutes. */
+private const val EMERGENCY_SKEW_MIN = 10
+
+/**
+ * A six-digit emergency code, which unlocks a kid's device for [minutes] without a connection: a parent reads it out
+ * over the phone. It comes from the device's secret and the [minute] it was made (epoch minutes), so only the family
+ * can make it, and the device takes each code once and none older than the last one it took.
+ */
+fun emergencyCode(secret: String, minute: Long, minutes: Int): String {
+    val h = hmac(unb64(secret), "emergency".toByteArray(), java.nio.ByteBuffer.allocate(12).putLong(minute).putInt(minutes).array())
+    val n = ((h[0].toInt() and 0x7f) shl 24) or ((h[1].toInt() and 0xff) shl 16) or ((h[2].toInt() and 0xff) shl 8) or (h[3].toInt() and 0xff)
+    return (n % 1_000_000).toString().padStart(6, '0')
+}
+
+/** A code a kid's device took: the [minute] it was made, and how long it unlocks for. */
+data class EmergencyUnlock(val minute: Long, val minutes: Int)
+
+/** Finds which code [code] is, made with one of [secrets] lately and after minute [after], or null. */
+fun checkEmergencyCode(secrets: List<String>, code: String, nowMs: Long, after: Long): EmergencyUnlock? {
+    if (code.length != 6) return null
+    val now = nowMs / 60_000
+    for (minute in now + EMERGENCY_SKEW_MIN downTo now - EMERGENCY_VALID_MIN - EMERGENCY_SKEW_MIN) {
+        if (minute <= after) break
+        for (minutes in EMERGENCY_CHOICES) for (s in secrets) {
+            if (s.isNotEmpty() && emergencyCode(s, minute, minutes) == code) return EmergencyUnlock(minute, minutes)
+        }
+    }
+    return null
+}
+
 @Serializable
 sealed class Msg {
     // In the clear, to agree on keys

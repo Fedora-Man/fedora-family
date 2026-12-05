@@ -45,6 +45,7 @@ import dev.darkv.fedorafamily.net.randomBytes
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -595,5 +596,42 @@ class FamilyTest {
         f = f.go(Mutation.SetGuest("k1", true))
         assertEquals(AppMode.BLOCKED, f.policyFor(f.kids[0]).ruleFor("game").mode)
         assertTrue(f.policyFor(f.kids[0]).grants.isEmpty())
+    }
+
+    @Test fun emergencyCodesWorkOnceAndOnlyLately() {
+        val secret = dev.darkv.fedorafamily.net.b64(ByteArray(32) { it.toByte() })
+        val other = dev.darkv.fedorafamily.net.b64(ByteArray(32) { 7 })
+        val now = 1_800_000_000_000L
+        val minute = now / 60_000
+        val code = dev.darkv.fedorafamily.net.emergencyCode(secret, minute, 60)
+        assertEquals(6, code.length)
+        val hit = dev.darkv.fedorafamily.net.checkEmergencyCode(listOf(secret), code, now + 5 * 60_000, 0)
+        assertEquals(minute, hit?.minute)
+        assertEquals(60, hit?.minutes)
+        // Taken once: not again, and not with another device's secret.
+        assertNull(dev.darkv.fedorafamily.net.checkEmergencyCode(listOf(secret), code, now, minute))
+        assertNull(dev.darkv.fedorafamily.net.checkEmergencyCode(listOf(other), code, now, 0))
+        // Too old.
+        assertNull(dev.darkv.fedorafamily.net.checkEmergencyCode(listOf(secret), code, now + 2 * 3_600_000L, 0))
+        // The old secret still works after a rekey.
+        assertNotNull(dev.darkv.fedorafamily.net.checkEmergencyCode(listOf(other, secret), code, now, 0))
+    }
+
+    @Test fun parentsUnlockForAWhileAndCodesAreLoggedOnce() {
+        val now = 1_000_000_000L
+        var f = Family(name = "F", kids = listOf(Kid("k", "Sam", locked = true)))
+        f = f.apply(Mutation.UnlockFor("k", 30), false, "Mum", now, "2026-11-19", { "x" })
+        assertFalse(f.kids[0].locked)
+        assertEquals(now + 30 * 60_000L, f.policyFor(f.kids[0]).unlockUntil)
+        f = f.apply(Mutation.SetLocked("k", true), false, "Mum", now + 1000, "2026-11-19", { "x" })
+        assertEquals(0L, f.kids[0].unlockUntil)
+        assertEquals(now + 1000, f.policyFor(f.kids[0]).codesEnd)
+        f = f.apply(Mutation.KidUsedCode("k", now + 60_000, 60), false, "Sam", now, "2026-11-19", { "x" })
+        val logged = f.kids[0].log.size
+        assertTrue(f.kids[0].log.first().text.contains("emergency code for 1 h"))
+        f = f.apply(Mutation.KidUsedCode("k", now + 60_000, 60), false, "Sam", now, "2026-11-19", { "x" })
+        assertEquals(logged, f.kids[0].log.size)
+        f = f.apply(Mutation.EndCodes("k"), false, "Dad", now + 5000, "2026-11-19", { "x" })
+        assertEquals(now + 5000, f.kids[0].codesEnd)
     }
 }

@@ -172,8 +172,11 @@ fun statusLine(f: Family, kid: Kid): String {
     val used = if (s.day == today.toString()) s.usedSec else 0
     val limit = f.daysFor(kid).getOrNull(dayIndex(today))?.limitMin ?: -1
     val usedText = (if (kid.guest.on) "Guest used " else "Used ") + duration(used) + if (limit >= 0) " of ${minutesText(limit + s.bonusMin)}" else " today"
+    val now = System.currentTimeMillis()
     val state = when {
         kid.locked -> "Locked by a parent"
+        !s.locked && s.codeUntil > now && s.codeAt >= kid.codesEnd -> "Opened with an emergency code · $usedText"
+        !s.locked && kid.unlockUntil > now -> "Unlocked by a parent · $usedText"
         !s.locked -> usedText
         s.reason == "LIMIT" -> "Locked · time is up ($usedText)"
         s.reason == "SCHEDULE" -> "Locked · outside its hours"

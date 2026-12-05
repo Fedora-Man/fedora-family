@@ -94,7 +94,7 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
 
 | Tab | What's there |
 | --- | --- |
-| **Today** | Time used, bonus time (+15 min, +30 min, +1 h), **Lock the device now**, most-used apps and the activity log |
+| **Today** | Time used, bonus time (+15 min, +30 min, +1 h), **Lock the device now**, **Open outside its hours**, the **Emergency code**, most-used apps and the activity log |
 | **Time** | Opening hours and daily screen time for each day of the week, **Learn first**, and **Breaks**; a kid's own settings win over the ones for all kids |
 | **Apps** | Allow or block each app, with filters (All, Allowed, Blocked, Asked for), a daily limit per app, its shelf on the kid's home screen, and **Allow all Learn apps** |
 | **Install** | Send an app from Google Play (or an APK) to the kid's device, and see what is waiting there |
@@ -127,6 +127,14 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
   counted apart from the kid's, and bonus time given meanwhile is the guest's. The kid's tasks, requests, streak and
   picture are hidden. Turn it off (there, or **Turn off** on the kid's **Today** tab) and the kid's own day comes
   back exactly as it was. Only parents can turn it on or off.
+- **Open outside its hours.** On the kid's **Today** tab, **Open outside its hours** opens the device for 30 min, 1 h
+  or 2 h, whatever its hours, time and breaks say. Apps you blocked stay blocked. **Lock again** ends it early.
+- **Emergency code.** If the device is locked and can't reach the family (no Wi-Fi, out of the house), tap
+  **🆘 Emergency code** there and read the six-digit code to the kid, over the phone if need be. They tap
+  **🆘 Emergency code from a parent** on the lock screen and type it: the device opens for the time you picked, with no
+  connection needed. Each code works once, only within 30 minutes of being made, and only on that kid's device. After
+  three wrong codes the device makes the kid wait before trying again, longer each time. The activity log shows the code
+  once the device is back in touch, and locking the device ends it.
 
 ## What the kid sees
 

@@ -51,6 +51,8 @@ private fun Family.kidPolicy(kid: Kid) = KidPolicy(
     chores = chores,
     claimed = kid.claims.map { it.chore },
     earned = kid.earned.map { it.chore },
+    codesEnd = kid.codesEnd,
+    unlockUntil = kid.unlockUntil,
 )
 
 fun KidPolicy.ruleFor(pkg: String): AppRule = rules[pkg] ?: AppRule(defaultMode)
@@ -197,6 +199,10 @@ sealed class Mutation {
     /** [label] names the app in the log; the hub fills it in. */
     @Serializable data class AddBonus(val kid: String, val minutes: Int, val pkg: String? = null, val label: String = "") : Mutation()
     @Serializable data class SetLocked(val kid: String, val locked: Boolean) : Mutation()
+    /** Ends an emergency unlock on the kid's device: codes made before now stop working. Also ends an [UnlockFor]. */
+    @Serializable data class EndCodes(val kid: String) : Mutation()
+    /** Opens the kid's device for [minutes] whatever its hours, time and breaks say, and takes off a parent's lock. */
+    @Serializable data class UnlockFor(val kid: String, val minutes: Int) : Mutation()
     /** One of: [url] of an APK, [fileId] of an APK sent to the hub, or [play], the app's id on Google Play. */
     @Serializable data class Install(val kid: String, val label: String, val url: String = "", val fileId: String = "", val play: String = "") : Mutation()
     @Serializable data class Uninstall(val kid: String, val pkg: String, val label: String) : Mutation()
@@ -251,6 +257,8 @@ sealed class Mutation {
     @Serializable data class KidSecret(val kid: String) : Mutation()
     /** The kid's device was offline on purpose from [from] to [to] (epoch ms), and locked for it. */
     @Serializable data class KidWentOffline(val kid: String, val from: Long, val to: Long) : Mutation()
+    /** The kid's device took an emergency code a parent made at [at] (epoch ms), unlocking it for [minutes]. */
+    @Serializable data class KidUsedCode(val kid: String, val at: Long, val minutes: Int) : Mutation()
 
     val adminOnly
         get() = this is RenameFamily || this is CreateInvite || this is RevokeInvite || this is RemoveParent ||
@@ -355,7 +363,12 @@ fun Family.apply(
         }
         is Mutation.SetLocked -> withKid(m.kid) {
             if (it.locked == m.locked) it
-            else it.copy(locked = m.locked).logged(now, if (m.locked) "$who locked the device" else "$who unlocked the device")
+            else if (m.locked) it.copy(locked = true, codesEnd = now, unlockUntil = 0).logged(now, "$who locked the device")
+            else it.copy(locked = false).logged(now, "$who unlocked the device")
+        }
+        is Mutation.EndCodes -> withKid(m.kid) { it.copy(codesEnd = now, unlockUntil = 0).logged(now, "$who locked the device again") }
+        is Mutation.UnlockFor -> if (m.minutes !in 1..24 * 60) this else withKid(m.kid) {
+            it.copy(locked = false, unlockUntil = now + m.minutes * 60_000L).logged(now, "$who unlocked the device for ${minutesText(m.minutes)}")
         }
         is Mutation.Install -> if (m.url.isBlank() && m.fileId.isBlank() && playId(m.play) == null) this else withKid(m.kid) {
             val type = when {
@@ -503,6 +516,10 @@ fun Family.apply(
             val at = Instant.ofEpochMilli(m.from).atZone(ZoneId.systemDefault()).toLocalTime().withSecond(0).withNano(0)
             val min = ((m.to - m.from) / 60_000).toInt().coerceAtLeast(1)
             it.logged(now, "${it.name}'s device was out of touch from $at for ${minutesText(min)}, and locked.")
+        }
+        is Mutation.KidUsedCode -> withKid(m.kid) {
+            if (m.at <= it.lastCode) it
+            else it.copy(lastCode = m.at).logged(now, "${it.name}'s device was unlocked with an emergency code for ${minutesText(m.minutes)}")
         }
         is Mutation.KidSecret -> withKid(m.kid) { if (it.nextSecret.isEmpty()) it else it.copy(secret = it.nextSecret, nextSecret = "", rekey = false) }
     }

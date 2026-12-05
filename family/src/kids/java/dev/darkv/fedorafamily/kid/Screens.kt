@@ -213,6 +213,7 @@ class LockActivity : ComponentActivity() {
             Text(tx("⭐ Earn time", "⭐ اربح وقتًا"), fontWeight = FontWeight.SemiBold)
             EarnList(engine, policy)
         }
+        if (policy != null) EmergencyCode(engine)
     }
 
     /** One app that can't be opened: says which of the reasons it is, and what the kid can do about it. */
@@ -426,7 +427,9 @@ class MainActivity : ComponentActivity() {
                 if (v.locked) {
                     Text(why(v), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     opensAt(v).let { if (it.isNotEmpty()) Dim(it) }
+                    EmergencyCode(engine)
                 } else {
+                    if (engine.codeRunning()) Text(tx("🆘 Opened with an emergency code", "🆘 فُتح برمز طوارئ"), fontWeight = FontWeight.SemiBold)
                     Text(if (v.leftSec >= 0) tx("${kidDuration(v.leftSec)} left", "باقي ${kidDuration(v.leftSec)}") else tx("Open", "مفتوح"), fontSize = 30.sp, fontWeight = FontWeight.Bold)
                 }
                 Dim(

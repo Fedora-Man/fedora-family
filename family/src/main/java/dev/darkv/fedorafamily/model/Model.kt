@@ -88,6 +88,10 @@ data class KidStatus(
     val at: Long = 0,
     /** The version of Family Kids on the device; empty from versions before 0.14.0. */
     val version: String = "",
+    /** The last emergency code the device took: when a parent made it (epoch ms), how long it unlocks for, and until when (the device's clock). */
+    val codeAt: Long = 0,
+    val codeMin: Int = 0,
+    val codeUntil: Long = 0,
 )
 
 @Serializable
@@ -155,6 +159,12 @@ data class Kid(
     val earned: List<Claim> = emptyList(),
     /** Someone else using this kid's device, as a parent set it up. The kid's own settings stay as they are. */
     val guest: Guest = Guest(),
+    /** When the last emergency code the device took was made (epoch ms), so each is logged once. */
+    val lastCode: Long = 0,
+    /** Emergency codes made before this moment (epoch ms) stop unlocking the device: a parent ended them, or locked it. */
+    val codesEnd: Long = 0,
+    /** A parent opened the device until then (epoch ms), whatever its hours, time and breaks say. */
+    val unlockUntil: Long = 0,
 )
 
 /**
@@ -255,6 +265,10 @@ data class KidPolicy(
     val earned: List<String> = emptyList(),
     /** A guest is using the device: see [Guest]. The device keeps the guest's time apart from the kid's. */
     val guest: Boolean = false,
+    /** See [Kid.codesEnd]. */
+    val codesEnd: Long = 0,
+    /** See [Kid.unlockUntil]. */
+    val unlockUntil: Long = 0,
 )
 
 /** A kid device's own count for one day. */

@@ -6,7 +6,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -93,4 +98,43 @@ fun EarnList(engine: Engine, policy: KidPolicy) {
         }
         if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.primary)
     }
+}
+
+/**
+ * A small button on the lock screen for an emergency: a parent reads out the six-digit code from Family Parents, over
+ * the phone if need be, and the device opens for a while without needing a connection.
+ */
+@Composable
+fun EmergencyCode(engine: Engine) {
+    var open by remember { mutableStateOf(false) }
+    TextButton({ open = true }) { Text(tx("🆘 Emergency code from a parent", "🆘 رمز طوارئ من أحد الوالدين")) }
+    if (!open) return
+    var code by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(tx("Emergency code", "رمز الطوارئ")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tx("Ask a parent for the code in Family Parents and type it here.", "اطلب الرمز من أحد والديك من تطبيق Family Parents واكتبه هنا."))
+                OutlinedTextField(
+                    code, { code = it.filter(Char::isDigit).take(6); note = "" },
+                    label = { Text(tx("6 digits", "٦ أرقام")) }, singleLine = true, isError = note.isNotEmpty(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 24.sp, letterSpacing = 4.sp),
+                )
+                if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton({
+                when (val r = engine.useCode(code)) {
+                    is CodeResult.Open -> open = false
+                    is CodeResult.Wrong -> { note = tx("That code doesn't work. Check it with your parent.", "هذا الرمز لا يعمل. تأكد منه مع والديك."); code = "" }
+                    is CodeResult.Wait -> note = tx("Too many tries. Try again in ${kidDuration(r.seconds)}.", "محاولات كثيرة. حاول بعد ${kidDuration(r.seconds)}.")
+                }
+            }, enabled = code.length == 6) { Text(tx("Unlock", "افتح")) }
+        },
+        dismissButton = { TextButton({ open = false }) { Text(tx("Cancel", "إلغاء")) } },
+    )
 }

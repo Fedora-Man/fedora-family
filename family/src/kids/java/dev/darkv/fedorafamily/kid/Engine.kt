@@ -40,6 +40,7 @@ import dev.darkv.fedorafamily.net.ICON_MAX
 import dev.darkv.fedorafamily.net.KID_PICTURE_SELF
 import dev.darkv.fedorafamily.net.kidPictureKey
 import dev.darkv.fedorafamily.net.b64
+import dev.darkv.fedorafamily.net.checkEmergencyCode
 import dev.darkv.fedorafamily.net.iconParts
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
@@ -72,7 +73,23 @@ data class KidData(
     val selfFrom: String = "",
     /** The day of whoever isn't using the device now: the kid's while a guest is on it, the guest's otherwise. */
     val otherDay: DayState = DayState(),
+    /** The last emergency code taken: the minute a parent made it (epoch minutes), how long it unlocks for, and the unlock on this device's clock. */
+    val codeMinute: Long = 0,
+    val codeMin: Int = 0,
+    val codeFrom: Long = 0,
+    val codeUntil: Long = 0,
+    /** Wrong codes typed in a row; after a few, the next try has to wait. */
+    val codeFails: Int = 0,
+    /** The secret before a parent's removal changed it, for codes made from a copy of the family that hasn't heard yet. */
+    val oldSecret: String = "",
 )
+
+/** What came of typing an emergency code. */
+sealed class CodeResult {
+    data class Open(val minutes: Int) : CodeResult()
+    object Wrong : CodeResult()
+    data class Wait(val seconds: Int) : CodeResult()
+}
 
 /** Why an app can't be opened right now, for the kid's screens. */
 enum class AppWhy { OPEN, NOT_ALLOWED, WAITING, DONE_TODAY, LEARN_FIRST }
@@ -145,6 +162,8 @@ class Engine private constructor(private val ctx: Context) {
     @Volatile private var playUntil = 0L
     @Volatile private var playPkg = ""
     @Volatile private var playId = ""
+    /** Until when (elapsedRealtime) the next emergency code has to wait after wrong ones; not fooled by the clock. */
+    private var codeWait = SystemClock.elapsedRealtime() + codeDelay(data.value.codeFails)
     private val store = "com.android.vending"
     private val installers = setOf("com.android.packageinstaller", "com.google.android.packageinstaller")
 
@@ -266,6 +285,11 @@ class Engine private constructor(private val ctx: Context) {
             if (!cutLocked) device.wifiOn()
             cutLocked = true
         }
+        // A parent's unlock for a while, or an emergency code, opens the device whatever the hours, time or breaks say.
+        // Blocked apps stay blocked.
+        val freeUntil = freeUntil(policy, now)
+        val free = freeUntil > now
+        if (free) v = Verdict(Reason.OPEN, leftSec = ((freeUntil - now) / 1000).toInt())
         val awake = power.isInteractive
         val front = if (awake) device.foreground(now) else null
         // In split screen two apps show at once, and the kid may have tapped the allowed one last.
@@ -310,15 +334,16 @@ class Engine private constructor(private val ctx: Context) {
             blockedNow.value = launchable - always
         } else {
             val shopping = now < playUntil
+            fun stopped(pkg: String) = if (free) policy.ruleFor(pkg).mode == AppMode.BLOCKED else appBlocked(policy, day, pkg, day.day)
             val blocked = launchable.filter {
-                subject(it) && (appBlocked(policy, day, it, day.day) || (learnSec > 0 && waitsForLearning(policy, it))) && !(shopping && it == store)
+                subject(it) && (stopped(it) || (!free && learnSec > 0 && waitsForLearning(policy, it))) && !(shopping && it == store)
             }.toSet()
             // The phone app is covered when blocked, but never switched off: that would stop incoming calls too.
             device.suspend(blocked - device.callApps())
             blockedNow.value = blocked
             warn(policy, day, v, front, now)
             val bad = (listOfNotNull(front) + shown).firstOrNull {
-                it in blocked || (it !in launchable && subject(it) && appBlocked(policy, day, it, day.day))
+                it in blocked || (it !in launchable && subject(it) && stopped(it))
             }
             if (bad != null) showLock(now, device.label(bad), bad, split = split)
             // Installing and uninstalling is for parents to start. Without a request from them, the screen for it is closed.
@@ -342,11 +367,53 @@ class Engine private constructor(private val ctx: Context) {
         val status = KidStatus(
             day.day, day.usedSec, day.appSec, day.bonusMin, v.locked, v.reason.name, front.orEmpty(),
             device.owner, device.usageAccess, device.overlay, device.guarded, version = version,
+            codeAt = data.value.codeMinute * 60_000, codeMin = data.value.codeMin, codeUntil = data.value.codeUntil,
         )
         // Every half minute while something changes, and at once when the lock does.
         if (client.link != null && status != sentStatus && (changed || sentStatus == null || now - lastStatus > 30_000)) {
             if (client.send(Msg.Status(status))) { sentStatus = status; lastStatus = now }
         }
+    }
+
+    /** Until when the device is open whatever its hours say (epoch ms): a parent's unlock, or an emergency code still running. */
+    private fun freeUntil(p: KidPolicy, now: Long): Long {
+        val d = data.value
+        // An emergency code ends when a parent ends it or locks the device, and when the clock is turned back past its start.
+        val code = if (d.codeUntil > now && now >= d.codeFrom && d.codeMinute * 60_000 >= p.codesEnd) d.codeUntil else 0L
+        return maxOf(code, p.unlockUntil)
+    }
+
+    /** Whether an emergency code is unlocking the device now, for the kid's screens. */
+    fun codeRunning(): Boolean {
+        val d = data.value
+        val p = d.policy ?: return false
+        val now = System.currentTimeMillis()
+        return d.codeUntil > now && now >= d.codeFrom && d.codeMinute * 60_000 >= p.codesEnd
+    }
+
+    /** Takes an emergency code a parent read out. Each code works once, and wrong ones make the next try wait. */
+    @Synchronized
+    fun useCode(code: String): CodeResult {
+        val up = SystemClock.elapsedRealtime()
+        if (up < codeWait) return CodeResult.Wait(((codeWait - up + 999) / 1000).toInt())
+        val d = data.value
+        val now = System.currentTimeMillis()
+        val secrets = listOf(client.config.value.secret, d.oldSecret).filter { it.isNotEmpty() }.distinct()
+        val after = maxOf(d.codeMinute, (d.policy?.codesEnd ?: 0L) / 60_000)
+        val hit = checkEmergencyCode(secrets, code, now, after)
+        if (hit == null) {
+            val fails = d.codeFails + 1
+            data.value = d.copy(codeFails = fails).also(file::save)
+            codeWait = up + codeDelay(fails)
+            return CodeResult.Wrong
+        }
+        data.value = d.copy(
+            codeMinute = hit.minute, codeMin = hit.minutes, codeFrom = now, codeUntil = now + hit.minutes * 60_000L, codeFails = 0,
+        ).also(file::save)
+        codeWait = 0
+        lastTick = 0
+        nudge()
+        return CodeResult.Open(hit.minutes)
     }
 
     private var lastHome = 0L
@@ -447,7 +514,11 @@ class Engine private constructor(private val ctx: Context) {
                 try { tick() } catch (_: Exception) {}
             }
             // A parent removed the other parent, whose device must not reach this one any more.
-            is Msg.Rekey -> if (m.secret.isNotEmpty()) client.update { it.copy(secret = m.secret) }
+            is Msg.Rekey -> if (m.secret.isNotEmpty() && m.secret != client.config.value.secret) {
+                val old = client.config.value.secret
+                synchronized(this) { data.value = data.value.copy(oldSecret = old).also(file::save) }
+                client.update { it.copy(secret = m.secret) }
+            }
             is Msg.WantIcons -> Thread({
                 val icons = m.pkgs.mapNotNull { pkg -> device.iconPng(pkg)?.let { pkg to b64(it) } }.filter { it.second.length <= ICON_MAX }.toMap()
                 for (part in iconParts(icons)) if (!client.send(Msg.Icons(part))) break
@@ -693,6 +764,9 @@ class Engine private constructor(private val ctx: Context) {
     private fun code(p: android.content.pm.PackageInfo) = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
 
     companion object {
+        /** Three tries straight away, then a wait that doubles from a minute up to an hour. */
+        private fun codeDelay(fails: Int): Long = if (fails < 3) 0L else minOf(60_000L shl (fails - 3).coerceAtMost(6), 3_600_000L)
+
         @Volatile private var it: Engine? = null
         fun get(ctx: Context) = it ?: synchronized(this) { it ?: Engine(ctx.applicationContext).also { e -> it = e } }
     }
