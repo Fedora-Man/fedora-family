@@ -129,12 +129,13 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
   back exactly as it was. Only parents can turn it on or off.
 - **Open outside its hours.** On the kid's **Today** tab, **Open outside its hours** opens the device for 30 min, 1 h
   or 2 h, whatever its hours, time and breaks say. Apps you blocked stay blocked. **Lock again** ends it early.
-- **Emergency code.** If the device is locked and can't reach the family (no Wi-Fi, out of the house), tap
-  **🆘 Emergency code** there and read the six-digit code to the kid, over the phone if need be. They tap
-  **🆘 Emergency code from a parent** on the lock screen and type it: the device opens for the time you picked, with no
-  connection needed. Each code works once, only within 30 minutes of being made, and only on that kid's device. After
-  three wrong codes the device makes the kid wait before trying again, longer each time. The activity log shows the code
-  once the device is back in touch, and locking the device ends it.
+- **Emergency code.** If the device is locked and can't reach the family (no Wi-Fi, out of the house), tap **🆘
+  Emergency code** there and read the six-digit code to the kid, over the phone if need be. They tap **🆘 Emergency
+  code from a parent** on the lock screen and type it: the device opens for the time you picked, with no connection
+  needed. Settings opens too, even if you blocked it, so the kid can turn Wi-Fi, Bluetooth or mobile data back on; it
+  closes again when the code runs out. Each code works once, only within 30 minutes of being made, and only on that
+  kid's device. After three wrong codes the device makes the kid wait before trying again, longer each time. The
+  activity log shows the code once the device is back in touch, and locking the device ends it.
 
 ## What the kid sees
 

@@ -155,6 +155,8 @@ class Engine private constructor(private val ctx: Context) {
     private var warned = emptySet<String>()
     private var warnedDay = ""
     private var essential = emptySet<String>()
+    /** The Settings app, opened while an emergency code runs, to reach Wi-Fi or Bluetooth. */
+    private var settingsApps = emptySet<String>()
     @Volatile private var inventoryDue = true
     /** While a parent's install or uninstall waits for a tap on this device, Android's confirm screen may show. */
     @Volatile var promptUntil = 0L
@@ -247,6 +249,7 @@ class Engine private constructor(private val ctx: Context) {
             launchable = all.map { it.pkg }.toSet()
             guessed = all.associate { it.pkg to it.group }
             essential = device.essential()
+            settingsApps = device.settings()
             beat.value++
         }
         device.restrict(true)
@@ -289,6 +292,9 @@ class Engine private constructor(private val ctx: Context) {
         // Blocked apps stay blocked.
         val freeUntil = freeUntil(policy, now)
         val free = freeUntil > now
+        // In an emergency Settings opens too, for Wi-Fi, Bluetooth or mobile data, until the code runs out. The ways
+        // around the rules stay shut there: the clock, a reset and removing apps.
+        val sos = free && codeRunning()
         if (free) v = Verdict(Reason.OPEN, leftSec = ((freeUntil - now) / 1000).toInt())
         val awake = power.isInteractive
         val front = if (awake) device.foreground(now) else null
@@ -334,7 +340,11 @@ class Engine private constructor(private val ctx: Context) {
             blockedNow.value = launchable - always
         } else {
             val shopping = now < playUntil
-            fun stopped(pkg: String) = if (free) policy.ruleFor(pkg).mode == AppMode.BLOCKED else appBlocked(policy, day, pkg, day.day)
+            fun stopped(pkg: String) = when {
+                sos && pkg in settingsApps -> false
+                free -> policy.ruleFor(pkg).mode == AppMode.BLOCKED
+                else -> appBlocked(policy, day, pkg, day.day)
+            }
             val blocked = launchable.filter {
                 subject(it) && (stopped(it) || (!free && learnSec > 0 && waitsForLearning(policy, it))) && !(shopping && it == store)
             }.toSet()

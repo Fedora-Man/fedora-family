@@ -274,7 +274,7 @@ private fun EmergencyDialog(kid: Kid, onClose: () -> Unit) {
                     for (m in EMERGENCY_CHOICES) androidx.compose.material3.FilterChip(minutes == m, { minutes = m }, { Text(minutesText(m)) })
                 }
                 Text(code.chunked(3).joinToString(" "), fontFamily = FontFamily.Monospace, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                Dim("On ${kid.name}'s device, tap 🆘 Emergency code on the lock screen and type it. It works once, if typed by $validTill. Apps you blocked stay blocked.")
+                Dim("On ${kid.name}'s device, tap 🆘 Emergency code on the lock screen and type it. It works once, if typed by $validTill. Settings opens too, for Wi-Fi or Bluetooth, until the time runs out. Other apps you blocked stay blocked.")
                 Dim("You'll see it in the activity once the device is back in touch. Locking the device ends it.")
             }
         },
