@@ -166,6 +166,16 @@ fun deviceName(raw: String): String {
 }
 
 /** One line about how a kid's device is doing right now. */
+/** The device is open for a while whatever its rules say: until when, and whether by an emergency code. */
+data class OpenFor(val until: Long, val byCode: Boolean)
+
+fun openFor(kid: Kid, now: Long): OpenFor? {
+    val s = kid.status
+    val code = if (s != null && s.codeUntil > now && s.codeAt >= kid.codesEnd) s.codeUntil else 0L
+    val until = maxOf(code, kid.unlockUntil)
+    return if (until > now) OpenFor(until, code >= kid.unlockUntil) else null
+}
+
 fun statusLine(f: Family, kid: Kid): String {
     val s = kid.status ?: return if (kid.online) "Connected" else "Hasn't connected yet"
     val today = LocalDate.now()
@@ -173,10 +183,11 @@ fun statusLine(f: Family, kid: Kid): String {
     val limit = f.daysFor(kid).getOrNull(dayIndex(today))?.limitMin ?: -1
     val usedText = (if (kid.guest.on) "Guest used " else "Used ") + duration(used) + if (limit >= 0) " of ${minutesText(limit + s.bonusMin)}" else " today"
     val now = System.currentTimeMillis()
+    val open = openFor(kid, now)
     val state = when {
+        open != null -> (if (open.byCode) "Opened with an emergency code" else "Unlocked by a parent") +
+            " until ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(open.until))} · $usedText"
         kid.locked -> "Locked by a parent"
-        !s.locked && s.codeUntil > now && s.codeAt >= kid.codesEnd -> "Opened with an emergency code · $usedText"
-        !s.locked && kid.unlockUntil > now -> "Unlocked by a parent · $usedText"
         !s.locked -> usedText
         s.reason == "LIMIT" -> "Locked · time is up ($usedText)"
         s.reason == "SCHEDULE" -> "Locked · outside its hours"

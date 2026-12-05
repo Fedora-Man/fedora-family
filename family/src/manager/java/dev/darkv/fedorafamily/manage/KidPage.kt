@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -182,10 +183,7 @@ private fun TodayTab(c: Controller, f: Family, kid: Kid) {
                 for (m in listOf(15, 30, 60)) FilledTonalButton({ act.bonus(kid, m) }) { Text("+${minutesText(m)}") }
             }
         }
-        item {
-            if (kid.locked) Button({ act.lock(kid, false) }) { Text("Unlock the device") }
-            else OutlinedButton({ act.lock(kid, true) }) { Text("Lock the device now") }
-        }
+        item { LockPanel(c, kid) }
         item { UnlockPanel(c, kid) }
 
         val apps = if (fresh) s!!.appSec.entries.filter { it.value >= 60 }.sortedByDescending { it.value }.take(8) else emptyList()
@@ -218,25 +216,32 @@ private fun TodayTab(c: Controller, f: Family, kid: Kid) {
  * Opening the device for a while whatever its hours, time and breaks say: from here while it is in touch, or with an
  * emergency code read out to the kid while it isn't. Either can be ended early.
  */
+/**
+ * The device's lock as it really is. While it is open for a while (by a parent or an emergency code) the one button
+ * is Lock again, which ends that and brings back whatever held before: a parent's lock, its hours, its time.
+ */
+@Composable
+private fun LockPanel(c: Controller, kid: Kid) {
+    val act = LocalActions.current
+    // Looked at again every half minute, so an unlock that ran out stops showing.
+    val now by produceState(System.currentTimeMillis()) { while (true) { kotlinx.coroutines.delay(30_000); value = System.currentTimeMillis() } }
+    val open = openFor(kid, maxOf(now, System.currentTimeMillis()))
+    if (open != null) Panel {
+        Text("🔓 Open until ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(open.until))}", fontWeight = FontWeight.SemiBold)
+        Dim(
+            (if (open.byCode) "With an emergency code." else "Unlocked by a parent.") +
+                " Lock again and it goes back to " + (if (kid.locked) "your lock." else "its usual hours and time."),
+        )
+        Button({ c.send(Mutation.EndCodes(kid.id)) }) { Text("Lock again") }
+    }
+    else if (kid.locked) Button({ act.lock(kid, false) }) { Text("Unlock the device") }
+    else OutlinedButton({ act.lock(kid, true) }) { Text("Lock the device now") }
+}
+
 @Composable
 private fun UnlockPanel(c: Controller, kid: Kid) {
     var coding by remember { mutableStateOf(false) }
-    val now = System.currentTimeMillis()
-    val s = kid.status
-    val byCode = s != null && s.codeUntil > now && s.codeAt >= kid.codesEnd
-    val until = maxOf(kid.unlockUntil, if (byCode) s!!.codeUntil else 0L)
-    val time = DateFormat.getTimeInstance(DateFormat.SHORT)
     Panel {
-        if (until > now) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("🔓 Open until ${time.format(Date(until))}", fontWeight = FontWeight.SemiBold)
-                    Dim(if (byCode && s!!.codeUntil >= kid.unlockUntil) "With an emergency code" else "Unlocked by a parent")
-                }
-                TextButton({ c.send(Mutation.EndCodes(kid.id)) }) { Text("Lock again") }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        }
         Text("Open outside its hours", fontWeight = FontWeight.SemiBold)
         Dim("Opens ${kid.name}'s device now for a while, also outside its hours, after the time is used up or during a break. Apps you blocked stay blocked.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

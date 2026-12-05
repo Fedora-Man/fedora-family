@@ -201,7 +201,7 @@ sealed class Mutation {
     @Serializable data class SetLocked(val kid: String, val locked: Boolean) : Mutation()
     /** Ends an emergency unlock on the kid's device: codes made before now stop working. Also ends an [UnlockFor]. */
     @Serializable data class EndCodes(val kid: String) : Mutation()
-    /** Opens the kid's device for [minutes] whatever its hours, time and breaks say, and takes off a parent's lock. */
+    /** Opens the kid's device for [minutes] whatever its hours, time, breaks or a parent's lock say. After that, they hold again. */
     @Serializable data class UnlockFor(val kid: String, val minutes: Int) : Mutation()
     /** One of: [url] of an APK, [fileId] of an APK sent to the hub, or [play], the app's id on Google Play. */
     @Serializable data class Install(val kid: String, val label: String, val url: String = "", val fileId: String = "", val play: String = "") : Mutation()
@@ -366,9 +366,9 @@ fun Family.apply(
             else if (m.locked) it.copy(locked = true, codesEnd = now, unlockUntil = 0).logged(now, "$who locked the device")
             else it.copy(locked = false).logged(now, "$who unlocked the device")
         }
-        is Mutation.EndCodes -> withKid(m.kid) { it.copy(codesEnd = now, unlockUntil = 0).logged(now, "$who locked the device again") }
+        is Mutation.EndCodes -> withKid(m.kid) { it.copy(codesEnd = now, unlockUntil = 0).logged(now, "$who ended the unlock: the device is back to its usual rules") }
         is Mutation.UnlockFor -> if (m.minutes !in 1..24 * 60) this else withKid(m.kid) {
-            it.copy(locked = false, unlockUntil = now + m.minutes * 60_000L).logged(now, "$who unlocked the device for ${minutesText(m.minutes)}")
+            it.copy(unlockUntil = now + m.minutes * 60_000L).logged(now, "$who unlocked the device for ${minutesText(m.minutes)}")
         }
         is Mutation.Install -> if (m.url.isBlank() && m.fileId.isBlank() && playId(m.play) == null) this else withKid(m.kid) {
             val type = when {

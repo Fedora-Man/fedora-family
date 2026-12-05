@@ -621,10 +621,14 @@ class FamilyTest {
         val now = 1_000_000_000L
         var f = Family(name = "F", kids = listOf(Kid("k", "Sam", locked = true)))
         f = f.apply(Mutation.UnlockFor("k", 30), false, "Mum", now, "2026-11-19", { "x" })
-        assertFalse(f.kids[0].locked)
+        // The parent's lock stays, to hold again once the unlock ends.
+        assertTrue(f.kids[0].locked)
         assertEquals(now + 30 * 60_000L, f.policyFor(f.kids[0]).unlockUntil)
-        f = f.apply(Mutation.SetLocked("k", true), false, "Mum", now + 1000, "2026-11-19", { "x" })
+        f = f.apply(Mutation.EndCodes("k"), false, "Mum", now + 500, "2026-11-19", { "x" })
         assertEquals(0L, f.kids[0].unlockUntil)
+        assertTrue(f.kids[0].locked)
+        f = f.apply(Mutation.SetLocked("k", false), false, "Mum", now + 600, "2026-11-19", { "x" })
+        f = f.apply(Mutation.SetLocked("k", true), false, "Mum", now + 1000, "2026-11-19", { "x" })
         assertEquals(now + 1000, f.policyFor(f.kids[0]).codesEnd)
         f = f.apply(Mutation.KidUsedCode("k", now + 60_000, 60), false, "Sam", now, "2026-11-19", { "x" })
         val logged = f.kids[0].log.size
