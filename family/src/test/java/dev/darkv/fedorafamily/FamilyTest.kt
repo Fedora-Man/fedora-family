@@ -645,4 +645,17 @@ class FamilyTest {
         f = f.apply(Mutation.EndCodes("k"), false, "Dad", now + 5000, "2026-11-19", { "x" })
         assertEquals(dev.darkv.fedorafamily.model.codesEndAt(now + 5000), f.kids[0].codesEnd)
     }
+
+    @Test fun grownUpCodesAreTheirOwnAndWorkOnce() {
+        val secret = dev.darkv.fedorafamily.net.b64(ByteArray(32) { 9 })
+        val now = 1_800_000_000_000L
+        val minute = now / 60_000
+        val code = dev.darkv.fedorafamily.net.grownUpCode(secret, minute)
+        assertEquals(minute, dev.darkv.fedorafamily.net.checkGrownUpCode(listOf(secret), code, now, 0))
+        assertNull(dev.darkv.fedorafamily.net.checkGrownUpCode(listOf(secret), code, now, minute))
+        // An emergency code doesn't open the grown-up settings, nor the other way round.
+        val sos = dev.darkv.fedorafamily.net.emergencyCode(secret, minute, 30)
+        if (sos != code) assertNull(dev.darkv.fedorafamily.net.checkGrownUpCode(listOf(secret), sos, now, 0))
+        if (sos != code) assertNull(dev.darkv.fedorafamily.net.checkEmergencyCode(listOf(secret), code, now, 0))
+    }
 }

@@ -108,15 +108,24 @@ fun EarnList(engine: Engine, policy: KidPolicy) {
 fun EmergencyCode(engine: Engine) {
     var open by remember { mutableStateOf(false) }
     TextButton({ open = true }) { Text(tx("🆘 Emergency code from a parent", "🆘 رمز طوارئ من أحد الوالدين")) }
-    if (!open) return
+    if (open) CodeDialog(
+        tx("Emergency code", "رمز الطوارئ"),
+        tx("Ask a parent for the code in Family Parents and type it here.", "اطلب الرمز من أحد والديك من تطبيق Family Parents واكتبه هنا."),
+        tx("Unlock", "افتح"), engine::useCode, { open = false },
+    )
+}
+
+/** Six digits from a parent's Family Parents, typed on this device. [onTry] says what came of them. */
+@Composable
+fun CodeDialog(title: String, text: String, action: String, onTry: (String) -> CodeResult, onClose: () -> Unit) {
     var code by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     AlertDialog(
-        onDismissRequest = { open = false },
-        title = { Text(tx("Emergency code", "رمز الطوارئ")) },
+        onDismissRequest = onClose,
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(tx("Ask a parent for the code in Family Parents and type it here.", "اطلب الرمز من أحد والديك من تطبيق Family Parents واكتبه هنا."))
+                Text(text)
                 OutlinedTextField(
                     code, { code = it.filter(Char::isDigit).take(6); note = "" },
                     label = { Text(tx("6 digits", "٦ أرقام")) }, singleLine = true, isError = note.isNotEmpty(),
@@ -128,13 +137,13 @@ fun EmergencyCode(engine: Engine) {
         },
         confirmButton = {
             TextButton({
-                when (val r = engine.useCode(code)) {
-                    is CodeResult.Open -> open = false
+                when (val r = onTry(code)) {
+                    is CodeResult.Open -> onClose()
                     is CodeResult.Wrong -> { note = tx("That code doesn't work. Check it with your parent.", "هذا الرمز لا يعمل. تأكد منه مع والديك."); code = "" }
                     is CodeResult.Wait -> note = tx("Too many tries. Try again in ${kidDuration(r.seconds)}.", "محاولات كثيرة. حاول بعد ${kidDuration(r.seconds)}.")
                 }
-            }, enabled = code.length == 6) { Text(tx("Unlock", "افتح")) }
+            }, enabled = code.length == 6) { Text(action) }
         },
-        dismissButton = { TextButton({ open = false }) { Text(tx("Cancel", "إلغاء")) } },
+        dismissButton = { TextButton(onClose) { Text(tx("Cancel", "إلغاء")) } },
     )
 }

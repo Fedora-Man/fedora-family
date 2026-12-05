@@ -55,7 +55,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -87,6 +86,8 @@ import dev.darkv.fedorafamily.net.releaseCode
 import dev.darkv.fedorafamily.net.EMERGENCY_CHOICES
 import dev.darkv.fedorafamily.net.EMERGENCY_VALID_MIN
 import dev.darkv.fedorafamily.net.emergencyCode
+import dev.darkv.fedorafamily.net.grownUpCode
+import dev.darkv.fedorafamily.net.GROWN_UP_MIN
 import dev.darkv.fedorafamily.model.codeMinute
 import dev.darkv.fedorafamily.ui.DAYS
 import dev.darkv.fedorafamily.ui.weekOrder
@@ -224,8 +225,7 @@ private fun TodayTab(c: Controller, f: Family, kid: Kid) {
 @Composable
 private fun LockPanel(c: Controller, kid: Kid) {
     val act = LocalActions.current
-    // Looked at again every half minute, so an unlock that ran out stops showing.
-    val now by produceState(System.currentTimeMillis()) { while (true) { kotlinx.coroutines.delay(30_000); value = System.currentTimeMillis() } }
+    val now = rememberNow()
     val open = openFor(kid, maxOf(now, System.currentTimeMillis()))
     if (open != null) Panel {
         Text("🔓 Open until ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(open.until))}", fontWeight = FontWeight.SemiBold)
@@ -233,7 +233,7 @@ private fun LockPanel(c: Controller, kid: Kid) {
             (if (open.byCode) "With an emergency code." else "Unlocked by a parent.") +
                 " Lock again and it goes back to " + (if (kid.locked) "your lock." else "its usual hours and time."),
         )
-        Button({ c.send(Mutation.EndCodes(kid.id)) }) { Text("Lock again") }
+        Button({ act.lockAgain(kid) }) { Text("Lock again") }
     }
     else if (kid.locked) Button({ act.lock(kid, false) }) { Text("Unlock the device") }
     else OutlinedButton({ act.lock(kid, true) }) { Text("Lock the device now") }
@@ -301,11 +301,19 @@ fun whenText(at: Long): String {
 private fun SettingsTab(c: Controller, kid: Kid, onBack: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var grownUp by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = gap) {
         item { SectionTitle("Staying connected") }
         item { OfflinePanel(c, kid) }
         item { SectionTitle("${kid.name}'s screen") }
         item { ScreenPanel(c, kid) }
+        if (kid.secret.isNotEmpty()) item {
+            Panel {
+                Text("For grown-ups on the device", fontWeight = FontWeight.SemiBold)
+                Dim("Family Kids' own settings on ${kid.name}'s device, such as the hub's address, open only with a one-time code from here.")
+                OutlinedButton({ grownUp = true }) { Text("Grown-up code") }
+            }
+        }
         if (c.admin) {
             item { SectionTitle("In the family") }
             item {
@@ -325,6 +333,21 @@ private fun SettingsTab(c: Controller, kid: Kid, onBack: () -> Unit) {
         }
     }
 
+    if (grownUp) {
+        val minute = remember { System.currentTimeMillis() / 60_000 }
+        val validTill = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((minute + EMERGENCY_VALID_MIN) * 60_000))
+        AlertDialog(
+            onDismissRequest = { grownUp = false },
+            title = { Text("Grown-up code") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(grownUpCode(kid.secret, minute).chunked(3).joinToString(" "), fontFamily = FontFamily.Monospace, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                    Dim("On ${kid.name}'s device, open Family Kids, tap For grown-ups and type it. It works once, if typed by $validTill, and opens the settings there for $GROWN_UP_MIN minutes. No connection is needed.")
+                }
+            },
+            confirmButton = { TextButton({ grownUp = false }) { Text("Done") } },
+        )
+    }
     if (renaming) NameDialog("Rename", "Name", kid.name, "Save", { renaming = false }) {
         c.send(Mutation.RenameKid(kid.id, it)); renaming = false
     }

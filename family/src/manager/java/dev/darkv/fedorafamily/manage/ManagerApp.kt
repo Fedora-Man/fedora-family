@@ -166,6 +166,15 @@ fun deviceName(raw: String): String {
 }
 
 /** One line about how a kid's device is doing right now. */
+/** The time now, looked at again every half minute, so what runs out stops showing. */
+@Composable
+fun rememberNow(): Long {
+    val now by androidx.compose.runtime.produceState(System.currentTimeMillis()) {
+        while (true) { kotlinx.coroutines.delay(30_000); value = System.currentTimeMillis() }
+    }
+    return now
+}
+
 /** The device is open for a while whatever its rules say: until when, and whether by an emergency code. */
 data class OpenFor(val until: Long, val byCode: Boolean)
 
@@ -319,6 +328,7 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
             Panel { Dim("No kids yet. Install Family Kids on a kid's device, open it and tap Ask to join. The request shows up here to approve.") }
         }
         items(f.kids, key = { "k" + it.id }) { k ->
+            val now = rememberNow()
             Panel(Modifier.clickable { open(k.id) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     KidPicture(k.name, icons[kidPictureKey(k.id)], 46)
@@ -338,8 +348,10 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
                     val tight = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                     FilledTonalButton({ act.bonus(k, 15) }, contentPadding = tight) { Text("+15 min", maxLines = 1, softWrap = false) }
                     FilledTonalButton({ act.bonus(k, 30) }, contentPadding = tight) { Text("+30 min", maxLines = 1, softWrap = false) }
-                    OutlinedButton({ act.lock(k, !k.locked) }, contentPadding = tight) {
-                        Text(if (k.locked) "Unlock" else "Lock now", maxLines = 1, softWrap = false)
+                    // While it is open for a while (by a parent or an emergency code), the button ends that.
+                    val open = openFor(k, maxOf(now, System.currentTimeMillis())) != null
+                    OutlinedButton({ if (open) act.lockAgain(k) else act.lock(k, !k.locked) }, contentPadding = tight) {
+                        Text(if (open) "Lock again" else if (k.locked) "Unlock" else "Lock now", maxLines = 1, softWrap = false)
                     }
                 }
             }

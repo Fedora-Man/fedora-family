@@ -34,6 +34,12 @@ class Actions(private val c: Controller, private val snack: SnackbarHostState, p
         show(if (locked) "Locked ${kid.name}'s device" else "Unlocked ${kid.name}'s device") { c.send(Mutation.SetLocked(kid.id, !locked)) }
     }
 
+    /** Ends an unlock for a while or an emergency code: the device goes back to its usual rules. */
+    fun lockAgain(kid: Kid) {
+        c.send(Mutation.EndCodes(kid.id))
+        show("${kid.name}'s device is back to its usual rules", null)
+    }
+
     private fun show(text: String, undo: (() -> Unit)?) {
         scope.launch {
             snack.currentSnackbarData?.dismiss()

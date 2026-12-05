@@ -149,6 +149,9 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
   it opens again, with buttons to ask for more time and tasks to earn it.
 - **"isn't allowed yet"** with **Ask a parent** when they open a blocked app; the request reaches your phone at once.
 - **Big kid** (words and times) or **Little kid** (big pictures, hardly any words), in English or Arabic.
+- **For grown-ups**, Family Kids' own settings on the device (the hub's address, what keeps it running, leaving the
+  family), opens only with a one-time code: in Family Parents open the kid, then **Settings**, and tap
+  **Grown-up code**. It works without a connection and keeps the settings open for 10 minutes.
 
 ## How the devices talk
 

@@ -2,7 +2,6 @@ package dev.darkv.fedorafamily.kid
 
 import androidx.compose.runtime.produceState
 
-import androidx.compose.runtime.saveable.rememberSaveable
 
 import androidx.compose.ui.unit.LayoutDirection
 
@@ -79,6 +78,7 @@ import dev.darkv.fedorafamily.model.minutesText
 import dev.darkv.fedorafamily.net.Conn
 import dev.darkv.fedorafamily.net.cleanCode
 import dev.darkv.fedorafamily.net.releaseCode
+import dev.darkv.fedorafamily.net.GROWN_UP_MIN
 import dev.darkv.fedorafamily.ui.Dim
 import dev.darkv.fedorafamily.ui.FamilyTheme
 import dev.darkv.fedorafamily.ui.HubAddress
@@ -406,7 +406,16 @@ class MainActivity : ComponentActivity() {
         val beat by engine.beat.collectAsStateWithLifecycle()
         val answer by engine.answer.collectAsStateWithLifecycle()
         var leaving by remember { mutableStateOf(false) }
-        var grownUps by rememberSaveable { mutableStateOf(false) }
+        // For grown-ups opens only with a code from Family Parents, and closes again by itself after a few minutes.
+        val grownUntil by engine.grownUpUntil.collectAsStateWithLifecycle()
+        var asking by remember { mutableStateOf(false) }
+        LaunchedEffect(grownUntil) {
+            if (grownUntil > 0) {
+                kotlinx.coroutines.delay((grownUntil - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                engine.grownUpUntil.value = 0
+            }
+        }
+        val grownUps = grownUntil > 0
         val policy = data.policy
         val today = LocalDate.now()
         val d = engine.device
@@ -468,9 +477,9 @@ class MainActivity : ComponentActivity() {
         }
         if (trouble && !grownUps) Panel {
             Text(tx("🔧 Something needs a grown-up", "🔧 هناك شيء يحتاج شخصًا بالغًا"), fontWeight = FontWeight.SemiBold)
-            TextButton({ grownUps = true }) { Text(tx("Show a grown-up", "أرِه لشخص بالغ")) }
+            TextButton({ asking = true }) { Text(tx("Show a grown-up", "أرِه لشخص بالغ")) }
         }
-        TextButton({ grownUps = !grownUps }) { Text(if (grownUps) tx("Hide grown-up settings", "إخفاء إعدادات الكبار") else tx("For grown-ups", "للكبار")) }
+        TextButton({ if (grownUps) engine.grownUpUntil.value = 0 else asking = true }) { Text(if (grownUps) tx("Hide grown-up settings", "إخفاء إعدادات الكبار") else tx("For grown-ups", "للكبار")) }
         if (grownUps) CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Dim(connText(conn, "your parents' device"))
@@ -487,6 +496,12 @@ class MainActivity : ComponentActivity() {
                 TextButton({ leaving = true }) { Text("Leave family") }
             }
         }
+
+        if (asking) CodeDialog(
+            "For grown-ups",
+            "Open ${policy?.name ?: "the kid"}'s page in Family Parents, then Settings, and tap Grown-up code. Type the code here: it opens these settings for $GROWN_UP_MIN minutes.",
+            "Open", engine::useGrownUpCode, { asking = false },
+        )
 
         if (leaving) {
             var code by remember { mutableStateOf("") }

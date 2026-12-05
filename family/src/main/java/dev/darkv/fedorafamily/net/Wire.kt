@@ -110,8 +110,19 @@ private const val EMERGENCY_SKEW_MIN = 10
  * over the phone. It comes from the device's secret and the [minute] it was made (epoch minutes), so only the family
  * can make it, and the device takes each code once and none older than the last one it took.
  */
-fun emergencyCode(secret: String, minute: Long, minutes: Int): String {
-    val h = hmac(unb64(secret), "emergency".toByteArray(), java.nio.ByteBuffer.allocate(12).putLong(minute).putInt(minutes).array())
+fun emergencyCode(secret: String, minute: Long, minutes: Int): String = timeCode(secret, "emergency", minute, minutes)
+
+/**
+ * A six-digit code that opens the For grown-ups part of Family Kids, made the same way as [emergencyCode] for its own
+ * purpose: shown in Family Parents, taken once on the kid's device, and good for [EMERGENCY_VALID_MIN] minutes.
+ */
+fun grownUpCode(secret: String, minute: Long): String = timeCode(secret, "grown-up", minute, 0)
+
+/** How long For grown-ups stays open on the kid's device after the right code, in minutes. */
+const val GROWN_UP_MIN = 10
+
+private fun timeCode(secret: String, purpose: String, minute: Long, minutes: Int): String {
+    val h = hmac(unb64(secret), purpose.toByteArray(), java.nio.ByteBuffer.allocate(12).putLong(minute).putInt(minutes).array())
     val n = ((h[0].toInt() and 0x7f) shl 24) or ((h[1].toInt() and 0xff) shl 16) or ((h[2].toInt() and 0xff) shl 8) or (h[3].toInt() and 0xff)
     return (n % 1_000_000).toString().padStart(6, '0')
 }
@@ -120,14 +131,20 @@ fun emergencyCode(secret: String, minute: Long, minutes: Int): String {
 data class EmergencyUnlock(val minute: Long, val minutes: Int)
 
 /** Finds which code [code] is, made with one of [secrets] lately and after minute [after], or null. */
-fun checkEmergencyCode(secrets: List<String>, code: String, nowMs: Long, after: Long): EmergencyUnlock? {
+fun checkEmergencyCode(secrets: List<String>, code: String, nowMs: Long, after: Long): EmergencyUnlock? =
+    findCode(code, nowMs, after) { minute -> EMERGENCY_CHOICES.firstOrNull { m -> secrets.any { it.isNotEmpty() && emergencyCode(it, minute, m) == code } } }
+        ?.let { (minute, minutes) -> EmergencyUnlock(minute, minutes) }
+
+/** The minute grown-up code [code] was made, if it is one made with one of [secrets] lately and after minute [after]. */
+fun checkGrownUpCode(secrets: List<String>, code: String, nowMs: Long, after: Long): Long? =
+    findCode(code, nowMs, after) { minute -> 0.takeIf { secrets.any { s -> s.isNotEmpty() && grownUpCode(s, minute) == code } } }?.first
+
+private fun findCode(code: String, nowMs: Long, after: Long, match: (Long) -> Int?): Pair<Long, Int>? {
     if (code.length != 6) return null
     val now = nowMs / 60_000
     for (minute in now + EMERGENCY_SKEW_MIN downTo now - EMERGENCY_VALID_MIN - EMERGENCY_SKEW_MIN) {
         if (minute <= after) break
-        for (minutes in EMERGENCY_CHOICES) for (s in secrets) {
-            if (s.isNotEmpty() && emergencyCode(s, minute, minutes) == code) return EmergencyUnlock(minute, minutes)
-        }
+        match(minute)?.let { return minute to it }
     }
     return null
 }

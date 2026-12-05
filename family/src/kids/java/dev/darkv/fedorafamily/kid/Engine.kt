@@ -41,6 +41,8 @@ import dev.darkv.fedorafamily.net.KID_PICTURE_SELF
 import dev.darkv.fedorafamily.net.kidPictureKey
 import dev.darkv.fedorafamily.net.b64
 import dev.darkv.fedorafamily.net.checkEmergencyCode
+import dev.darkv.fedorafamily.net.checkGrownUpCode
+import dev.darkv.fedorafamily.net.GROWN_UP_MIN
 import dev.darkv.fedorafamily.net.iconParts
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
@@ -78,8 +80,10 @@ data class KidData(
     val codeMin: Int = 0,
     val codeFrom: Long = 0,
     val codeUntil: Long = 0,
-    /** Wrong codes typed in a row; after a few, the next try has to wait. */
+    /** Wrong codes typed in a row, emergency and grown-up codes alike; after a few, the next try has to wait. */
     val codeFails: Int = 0,
+    /** The minute the last grown-up code taken was made, so each works once. */
+    val grownMinute: Long = 0,
     /** The secret before a parent's removal changed it, for codes made from a copy of the family that hasn't heard yet. */
     val oldSecret: String = "",
 )
@@ -425,6 +429,29 @@ class Engine private constructor(private val ctx: Context) {
         lastTick = 0
         nudge()
         return CodeResult.Open(hit.minutes)
+    }
+
+    /** Until when (elapsedRealtime) For grown-ups is open after the right code; 0 while it is closed. */
+    val grownUpUntil = MutableStateFlow(0L)
+
+    /** Takes a grown-up code from Family Parents, which opens For grown-ups for a few minutes. */
+    @Synchronized
+    fun useGrownUpCode(code: String): CodeResult {
+        val up = SystemClock.elapsedRealtime()
+        if (up < codeWait) return CodeResult.Wait(((codeWait - up + 999) / 1000).toInt())
+        val d = data.value
+        val secrets = listOf(client.config.value.secret, d.oldSecret).filter { it.isNotEmpty() }.distinct()
+        val minute = checkGrownUpCode(secrets, code, System.currentTimeMillis(), d.grownMinute)
+        if (minute == null) {
+            val fails = d.codeFails + 1
+            data.value = d.copy(codeFails = fails).also(file::save)
+            codeWait = up + codeDelay(fails)
+            return CodeResult.Wrong
+        }
+        data.value = d.copy(grownMinute = minute, codeFails = 0).also(file::save)
+        codeWait = 0
+        grownUpUntil.value = up + GROWN_UP_MIN * 60_000L
+        return CodeResult.Open(GROWN_UP_MIN)
     }
 
     private var lastHome = 0L
