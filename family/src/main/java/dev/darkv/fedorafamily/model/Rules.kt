@@ -287,6 +287,15 @@ fun playId(text: String): String? {
     return id.takeIf { Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+").matches(it) }
 }
 
+/**
+ * Emergency codes are made for a whole minute, so ending them ends every code of this minute: [Kid.codesEnd] is the start
+ * of the next one. A code made after that is made for that next minute, so it isn't taken for an ended one.
+ */
+fun codesEndAt(now: Long) = (now / 60_000 + 1) * 60_000
+
+/** The minute to make a new emergency code for: now, or the first minute after the codes a parent ended. */
+fun codeMinute(kid: Kid, now: Long) = maxOf(now / 60_000, kid.codesEnd / 60_000)
+
 const val INVITE_MINUTES = 15
 const val LOG_SIZE = 40
 
@@ -363,10 +372,10 @@ fun Family.apply(
         }
         is Mutation.SetLocked -> withKid(m.kid) {
             if (it.locked == m.locked) it
-            else if (m.locked) it.copy(locked = true, codesEnd = now, unlockUntil = 0).logged(now, "$who locked the device")
+            else if (m.locked) it.copy(locked = true, codesEnd = codesEndAt(now), unlockUntil = 0).logged(now, "$who locked the device")
             else it.copy(locked = false).logged(now, "$who unlocked the device")
         }
-        is Mutation.EndCodes -> withKid(m.kid) { it.copy(codesEnd = now, unlockUntil = 0).logged(now, "$who ended the unlock: the device is back to its usual rules") }
+        is Mutation.EndCodes -> withKid(m.kid) { it.copy(codesEnd = codesEndAt(now), unlockUntil = 0).logged(now, "$who ended the unlock: the device is back to its usual rules") }
         is Mutation.UnlockFor -> if (m.minutes !in 1..24 * 60) this else withKid(m.kid) {
             it.copy(unlockUntil = now + m.minutes * 60_000L).logged(now, "$who unlocked the device for ${minutesText(m.minutes)}")
         }

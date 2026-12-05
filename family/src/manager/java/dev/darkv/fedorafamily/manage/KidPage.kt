@@ -87,6 +87,7 @@ import dev.darkv.fedorafamily.net.releaseCode
 import dev.darkv.fedorafamily.net.EMERGENCY_CHOICES
 import dev.darkv.fedorafamily.net.EMERGENCY_VALID_MIN
 import dev.darkv.fedorafamily.net.emergencyCode
+import dev.darkv.fedorafamily.model.codeMinute
 import dev.darkv.fedorafamily.ui.DAYS
 import dev.darkv.fedorafamily.ui.weekOrder
 import dev.darkv.fedorafamily.ui.daysText
@@ -259,7 +260,7 @@ private fun UnlockPanel(c: Controller, kid: Kid) {
 @Composable
 private fun EmergencyDialog(kid: Kid, onClose: () -> Unit) {
     // Made once, when the dialog opens: the code is for this minute.
-    val minute = remember { System.currentTimeMillis() / 60_000 }
+    val minute = remember { codeMinute(kid, System.currentTimeMillis()) }
     var minutes by remember { mutableIntStateOf(EMERGENCY_CHOICES.first()) }
     val code = remember(minutes) { emergencyCode(kid.secret, minute, minutes) }
     val validTill = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((minute + EMERGENCY_VALID_MIN) * 60_000))

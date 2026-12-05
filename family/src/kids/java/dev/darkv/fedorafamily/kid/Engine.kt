@@ -399,7 +399,8 @@ class Engine private constructor(private val ctx: Context) {
         val d = data.value
         val now = System.currentTimeMillis()
         val secrets = listOf(client.config.value.secret, d.oldSecret).filter { it.isNotEmpty() }.distinct()
-        val after = maxOf(d.codeMinute, (d.policy?.codesEnd ?: 0L) / 60_000)
+        // Codes from the minute the codes were ended on are good; older ones aren't.
+        val after = maxOf(d.codeMinute, (d.policy?.codesEnd ?: 0L) / 60_000 - 1)
         val hit = checkEmergencyCode(secrets, code, now, after)
         if (hit == null) {
             val fails = d.codeFails + 1

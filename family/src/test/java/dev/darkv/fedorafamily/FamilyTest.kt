@@ -629,13 +629,20 @@ class FamilyTest {
         assertTrue(f.kids[0].locked)
         f = f.apply(Mutation.SetLocked("k", false), false, "Mum", now + 600, "2026-11-19", { "x" })
         f = f.apply(Mutation.SetLocked("k", true), false, "Mum", now + 1000, "2026-11-19", { "x" })
-        assertEquals(now + 1000, f.policyFor(f.kids[0]).codesEnd)
+        val ended = f.policyFor(f.kids[0]).codesEnd
+        assertTrue(ended > now + 1000 && ended % 60_000 == 0L)
+        // A code made in the same minute as the lock still counts as made after it.
+        val minute = dev.darkv.fedorafamily.model.codeMinute(f.kids[0], now + 2000)
+        assertTrue(minute * 60_000 >= ended)
+        val secret = dev.darkv.fedorafamily.net.b64(ByteArray(32) { 3 })
+        val code = dev.darkv.fedorafamily.net.emergencyCode(secret, minute, 30)
+        assertNotNull(dev.darkv.fedorafamily.net.checkEmergencyCode(listOf(secret), code, now + 2000, ended / 60_000 - 1))
         f = f.apply(Mutation.KidUsedCode("k", now + 60_000, 60), false, "Sam", now, "2026-11-19", { "x" })
         val logged = f.kids[0].log.size
         assertTrue(f.kids[0].log.first().text.contains("emergency code for 1 h"))
         f = f.apply(Mutation.KidUsedCode("k", now + 60_000, 60), false, "Sam", now, "2026-11-19", { "x" })
         assertEquals(logged, f.kids[0].log.size)
         f = f.apply(Mutation.EndCodes("k"), false, "Dad", now + 5000, "2026-11-19", { "x" })
-        assertEquals(now + 5000, f.kids[0].codesEnd)
+        assertEquals(dev.darkv.fedorafamily.model.codesEndAt(now + 5000), f.kids[0].codesEnd)
     }
 }
