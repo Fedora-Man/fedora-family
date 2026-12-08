@@ -129,7 +129,16 @@ class HubClient(
         }
     }
 
-    /** Whether [l] goes elsewhere while a preferred address answers: then it is time to move back. */
+/**
+     * Whether this device is on the home network: connected, with the hub's key proven, to the family's home hub at
+     * one of its [preferred] addresses, and that address is on a home network.
+     */
+    fun atHome(): Boolean {
+        val h = link?.remoteHost ?: return false
+        return isHomeAddress(h) && preferred().mapNotNull(::parseAddress).any { it.first == h }
+    }
+
+        /** Whether [l] goes elsewhere while a preferred address answers: then it is time to move back. */
     private fun preferredAnswers(l: Link): Boolean {
         val want = preferred().mapNotNull(::parseAddress)
         if (want.isEmpty() || System.currentTimeMillis() < preferQuietUntil) return false

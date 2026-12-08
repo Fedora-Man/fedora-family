@@ -31,6 +31,7 @@ import dev.darkv.fedorafamily.model.Family
 import dev.darkv.fedorafamily.model.Kid
 import dev.darkv.fedorafamily.model.Mutation
 import dev.darkv.fedorafamily.model.SiteMode
+import dev.darkv.fedorafamily.model.Resolver
 import dev.darkv.fedorafamily.model.WebRule
 import dev.darkv.fedorafamily.model.YouTubeMode
 import dev.darkv.fedorafamily.model.siteOf
@@ -46,7 +47,7 @@ import java.time.ZoneId
 fun endOfToday(): Long = LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
 /** One line for a web rule. */
-fun webText(r: WebRule) = if (!r.on) "Chrome isn't set up by Family" else listOfNotNull(
+fun webText(r: WebRule) = (if (r.filter) "Filter on · " else "") + if (!r.on) "Chrome isn't set up by Family" else listOfNotNull(
     if (r.sites == SiteMode.ALL) "All sites but blocked ones" else "Allowed sites only",
     if (r.safeSearch) "SafeSearch" else null,
     when (r.youtube) { YouTubeMode.OFF -> null; YouTubeMode.MODERATE -> "YouTube moderate"; YouTubeMode.STRICT -> "YouTube strict" },
@@ -65,7 +66,7 @@ private fun SwitchRow(title: String, text: String, on: Boolean, onChange: (Boole
 
 /** How Chrome is set up: on or off, which sites, SafeSearch and YouTube. */
 @Composable
-private fun WebPanel(r: WebRule, onChange: (WebRule) -> Unit) {
+private fun WebPanel(r: WebRule, onChange: (WebRule) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     Panel {
         SwitchRow("Set up Chrome", "No incognito, and Chrome can't go around a home DNS filter.", r.on) { onChange(r.copy(on = it)) }
         if (r.on) {
@@ -79,8 +80,41 @@ private fun WebPanel(r: WebRule, onChange: (WebRule) -> Unit) {
                 FilterChip(r.youtube == YouTubeMode.MODERATE, { onChange(r.copy(youtube = YouTubeMode.MODERATE)) }, { Text("Moderate") })
                 FilterChip(r.youtube == YouTubeMode.STRICT, { onChange(r.copy(youtube = YouTubeMode.STRICT)) }, { Text("Strict") })
             }
-            Dim("For YouTube in Chrome. The YouTube app follows its own app rule.")
+            Dim("In Chrome. With the filter below, also in the YouTube app and every other app.")
         }
+    }
+    Panel {
+        SwitchRow(
+            "Filter every app",
+            "A DNS filter on the device: the blocked sites, SafeSearch and YouTube's Restricted Mode in every app, at home and away, also offline from the home hub. Needs device owner.",
+            r.filter,
+        ) { onChange(r.copy(filter = it)) }
+        if (r.filter) {
+            Text("Other sites go through", fontWeight = FontWeight.SemiBold)
+            for (x in Resolver.entries) Choice(r.resolver == x, x.title) { onChange(r.copy(resolver = x)) }
+            Dim(
+                if (r.resolver == Resolver.NETWORK) "Only the sites you block are blocked."
+                else "${r.resolver.title} blocks adult sites and malware. It sees the sites looked up; sites you allow go to the network's own DNS instead.",
+            )
+            SwitchRow(
+                "At home, use the home network's own filter",
+                "On the network where your home hub answers, Family steps aside for the DNS filter you run there (on the router, or AdGuard Home).",
+                r.homeOwn,
+            ) { onChange(r.copy(homeOwn = it)) }
+        }
+    }
+}
+
+/** How the DNS filter is on a kid's device, as it last said. */
+fun filterText(kid: Kid, r: WebRule): String? = when {
+    !r.filter -> null
+    kid.status?.deviceOwner == false -> "The filter needs the device set up as device owner."
+    else -> when (kid.status?.filter) {
+        "on" -> "🛡️ The filter is on."
+        "home" -> "🏠 At home: the home network's own filter is used."
+        "starting" -> "The filter is starting."
+        "off" -> "The filter is off on the device."
+        else -> "Family Kids on the device needs updating for the filter."
     }
 }
 
@@ -141,6 +175,7 @@ fun WebTab(c: Controller, f: Family, kid: Kid) {
                 TextButton({ c.send(Mutation.SetWeb(kid.id, null)) }) { Text("Use the ones for all kids") }
             } else Dim("Same as for all kids. Changing them here gives ${kid.name} their own.")
         }
+        filterText(kid, f.webFor(kid))?.let { t -> item { Text(t, fontWeight = FontWeight.SemiBold) } }
         item { WebPanel(f.webFor(kid)) { c.send(Mutation.SetWeb(kid.id, it)) } }
         item { SectionTitle("Sites") }
         item { AddSite { s, allow -> c.send(Mutation.SetSite(kid.id, s, allow)) } }

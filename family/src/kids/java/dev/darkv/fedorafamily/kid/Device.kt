@@ -331,6 +331,8 @@ class Device(private val ctx: Context) {
     }
 
     /** Makes exactly [blocked] unusable: their icons grey out and they can't be opened. */
+    private var cannotSuspend = emptySet<String>()
+
     fun suspend(blocked: Set<String>) {
         if (!owner) return
         if (!suspendedKnown) {
@@ -338,13 +340,16 @@ class Device(private val ctx: Context) {
             suspended = apps().map { it.pkg }.filter { try { dpm.isPackageSuspended(admin, it) } catch (_: Exception) { false } }.toSet()
             suspendedKnown = true
         }
-        if (blocked == suspended) return
+        // Apps Android won't suspend (the dialer, for one) aren't tried again on every check.
+        val want = blocked - cannotSuspend
+        if (want == suspended) return
         try {
-            val free = (suspended - blocked).toTypedArray()
+            val free = (suspended - want).toTypedArray()
             if (free.isNotEmpty()) dpm.setPackagesSuspended(admin, free, false)
-            val add = (blocked - suspended).toTypedArray()
+            val add = (want - suspended).toTypedArray()
             val failed = if (add.isNotEmpty()) dpm.setPackagesSuspended(admin, add, true).toSet() else emptySet()
-            suspended = blocked - failed
+            cannotSuspend = cannotSuspend + failed
+            suspended = want - failed
         } catch (_: Exception) {
         }
     }
@@ -384,6 +389,23 @@ class Device(private val ctx: Context) {
         } catch (_: Exception) { false }
     }
 
+    /**
+     * Keeps the DNS filter on, or lets it go: as device owner, Android keeps it always on and the kid can't turn it
+     * off, change VPNs, or set a Private DNS of their own that would go around it. Returns whether the filter can run.
+     */
+    fun filter(on: Boolean): Boolean {
+        if (owner) try {
+            dpm.setAlwaysOnVpnPackage(admin, if (on) self else null, false)
+            for (r in listOf(UserManager.DISALLOW_CONFIG_VPN, UserManager.DISALLOW_CONFIG_PRIVATE_DNS))
+                if (on) dpm.addUserRestriction(admin, r) else dpm.clearUserRestriction(admin, r)
+            // A Private DNS name of the kid's would send lookups around the filter.
+            if (on) dpm.setGlobalPrivateDnsModeOpportunistic(admin)
+        } catch (_: Exception) {
+        }
+        if (on) FilterVpn.start(ctx) else FilterVpn.stop(ctx)
+        return on && owner
+    }
+
     /** Gives the device back: nothing suspended, nothing restricted. */
     fun release() {
         // Whatever an earlier run of the app suspended is no longer remembered, so free every app.
@@ -395,6 +417,7 @@ class Device(private val ctx: Context) {
         restrict(false)
         allowWhileLocked(emptyList())
         web(null)
+        filter(false)
         if (!owner) try { dpm.removeActiveAdmin(admin) } catch (_: Exception) {}
     }
 

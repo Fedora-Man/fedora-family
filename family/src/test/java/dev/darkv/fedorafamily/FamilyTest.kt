@@ -1037,4 +1037,79 @@ class FamilyTest {
     }
 
     private fun SiteRuleOf(allow: Boolean) = dev.darkv.fedorafamily.model.SiteRule(allow)
+
+    // ---- 0.23.0: the DNS filter
+
+    private val D = dev.darkv.fedorafamily.net.Dns
+
+    @Test fun theFilterReadsAQueryAndAnswersBlockedNamesWithNoSuchName() {
+        val q = D.query(0x1234, "www.TikTok.com")
+        val parsed = D.parse(q)!!
+        assertEquals(0x1234, parsed.id)
+        assertEquals("www.tiktok.com", parsed.name)
+        assertEquals(D.TYPE_A, parsed.type)
+        val a = D.answer(q, parsed, emptyList(), true)
+        // Same id, a response, NXDOMAIN, no answers, the question kept.
+        assertEquals(0x12, a[0].toInt()); assertEquals(0x34, a[1].toInt())
+        assertTrue(a[2].toInt() and 0x80 != 0)
+        assertEquals(3, a[3].toInt() and 0x0f)
+        assertEquals(0, a[7].toInt())
+        assertEquals("www.tiktok.com", D.parse(q.copyOf().also { }, q.size)!!.name)
+        // An answer isn't taken for a query.
+        assertNull(D.parse(a))
+    }
+
+    @Test fun rewrittenNamesGetTheTargetsAddresses() {
+        val q = D.query(7, "www.google.com")
+        val parsed = D.parse(q)!!
+        val ip = byteArrayOf(216.toByte(), 239.toByte(), 38, 120)
+        val a = D.answer(q, parsed, listOf(ip), false)
+        assertEquals(0, a[3].toInt() and 0x0f)
+        assertEquals(1, a[7].toInt())
+        assertArrayEquals(ip, D.addresses(a).single())
+        // An IPv6 lookup for a rewritten name gets no addresses, so the app uses the IPv4 ones.
+        val q6 = q.copyOf().also { it[it.size - 3] = 28 }
+        assertEquals(0, D.answer(q6, D.parse(q6)!!, listOf(ip), false)[7].toInt())
+    }
+
+    @Test fun theFilterDecidesByTheSitesSafeSearchAndYouTube() {
+        val rule = dev.darkv.fedorafamily.model.WebRule(filter = true)
+        val setup = dev.darkv.fedorafamily.model.WebSetup(rule, listOf("tiktok.com", "google.com"), listOf("maps.google.com"))
+        assertEquals(dev.darkv.fedorafamily.net.Dns.Action.Block, D.decide(setup, "m.tiktok.com"))
+        assertEquals(dev.darkv.fedorafamily.net.Dns.Action.Network, D.decide(setup, "maps.google.com"))
+        assertEquals(dev.darkv.fedorafamily.net.Dns.Action.Pass, D.decide(setup, "example.com"))
+        val open = dev.darkv.fedorafamily.model.WebSetup(rule, emptyList(), emptyList())
+        assertEquals(dev.darkv.fedorafamily.net.Dns.Action.Rewrite("forcesafesearch.google.com"), D.decide(open, "www.google.com"))
+        assertEquals(dev.darkv.fedorafamily.net.Dns.Action.Rewrite("forcesafesearch.google.com"), D.decide(open, "www.google.co.uk"))
+        assertEquals(dev.darkv.fedorafamily.net.Dns.Action.Rewrite("restrictmoderate.youtube.com"), D.decide(open, "www.youtube.com"))
+        val strict = open.copy(rule = rule.copy(youtube = dev.darkv.fedorafamily.model.YouTubeMode.STRICT, safeSearch = false))
+        assertEquals(dev.darkv.fedorafamily.net.Dns.Action.Rewrite("restrict.youtube.com"), D.decide(strict, "youtubei.googleapis.com"))
+        assertEquals(dev.darkv.fedorafamily.net.Dns.Action.Pass, D.decide(strict, "www.google.com"))
+        // "Only allowed sites" is for Chrome: the filter doesn't block every other name.
+        val only = open.copy(rule = rule.copy(sites = dev.darkv.fedorafamily.model.SiteMode.ONLY_ALLOWED))
+        assertEquals(dev.darkv.fedorafamily.net.Dns.Action.Pass, D.decide(only, "example.com"))
+    }
+
+    @Test fun theFilterAnswersOverTheVpnWithAddressesAndPortsSwapped() {
+        val dns = D.query(1, "example.com")
+        // An IPv4 UDP packet from 10.111.222.1:40000 to 10.111.222.2:53.
+        val p = ByteArray(28 + dns.size)
+        p[0] = 0x45; p[9] = 17
+        byteArrayOf(10, 111, 222.toByte(), 1).copyInto(p, 12); byteArrayOf(10, 111, 222.toByte(), 2).copyInto(p, 16)
+        p[20] = (40000 shr 8).toByte(); p[21] = 40000.toByte(); p[23] = 53
+        p[24] = ((8 + dns.size) shr 8).toByte(); p[25] = (8 + dns.size).toByte()
+        dns.copyInto(p, 28)
+        val u = D.udp(p, p.size)!!
+        assertEquals(53, u.dstPort)
+        assertEquals("example.com", D.parse(p.copyOfRange(u.start, u.start + u.len))!!.name)
+        val r = D.reply(u, byteArrayOf(9, 9))
+        val back = D.udp(r, r.size)!!
+        assertEquals(53, back.srcPort); assertEquals(40000, back.dstPort)
+        assertArrayEquals(byteArrayOf(10, 111, 222.toByte(), 2), back.src)
+        // The IP header's checksum adds up.
+        var sum = 0
+        for (i in 0 until 20 step 2) sum += ((r[i].toInt() and 0xff) shl 8) or (r[i + 1].toInt() and 0xff)
+        while (sum shr 16 != 0) sum = (sum and 0xffff) + (sum shr 16)
+        assertEquals(0xffff, sum)
+    }
 }

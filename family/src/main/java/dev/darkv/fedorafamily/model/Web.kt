@@ -11,9 +11,25 @@ enum class SiteMode { ALL, ONLY_ALLOWED }
 enum class YouTubeMode { OFF, MODERATE, STRICT }
 
 /**
+ * Where the DNS filter sends the lookups it lets through: a public family resolver, which itself blocks adult content
+ * and malware, or the network's own DNS. [servers] are the resolver's IPv4 addresses.
+ */
+@Serializable
+enum class Resolver(val title: String, val servers: List<String>) {
+    CLOUDFLARE_FAMILY("Cloudflare for Families", listOf("1.1.1.3", "1.0.0.3")),
+    CLEANBROWSING_FAMILY("CleanBrowsing Family", listOf("185.228.168.168", "185.228.169.168")),
+    ADGUARD_FAMILY("AdGuard Family", listOf("94.140.14.15", "94.140.15.16")),
+    NETWORK("The network's own DNS", emptyList()),
+}
+
+/**
  * How Family sets up Chrome on a kid's device, through the settings Chrome takes from a device owner. While [on],
  * incognito and Chrome's own DNS-over-HTTPS are off, Google search is SafeSearch when [safeSearch], and YouTube is in
  * [youtube]'s Restricted Mode. Off leaves Chrome as it is.
+ *
+ * With [filter], a DNS filter on the device (device owner) does the same for every app: the blocked sites, SafeSearch
+ * and YouTube's Restricted Mode, with other lookups going to [resolver]. With [homeOwn], it steps aside on the home
+ * network (where the family's home hub answers), for a family that filters DNS at home already.
  */
 @Serializable
 data class WebRule(
@@ -21,6 +37,9 @@ data class WebRule(
     val sites: SiteMode = SiteMode.ALL,
     val youtube: YouTubeMode = YouTubeMode.MODERATE,
     val safeSearch: Boolean = true,
+    val filter: Boolean = false,
+    val resolver: Resolver = Resolver.CLOUDFLARE_FAMILY,
+    val homeOwn: Boolean = false,
 )
 
 /**

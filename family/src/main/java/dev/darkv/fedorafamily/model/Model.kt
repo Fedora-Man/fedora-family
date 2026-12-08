@@ -106,6 +106,8 @@ data class KidStatus(
     val homeLost: Boolean = false,
     /** See [DayState.windowSec]. */
     val windowSec: Map<String, Int> = emptyMap(),
+    /** The DNS filter: "on", "home" (stepped aside on the home network), "off", or "" from devices before 0.23.0. */
+    val filter: String = "",
 )
 
 @Serializable

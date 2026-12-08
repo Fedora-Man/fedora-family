@@ -240,6 +240,11 @@ class Engine private constructor(private val ctx: Context) {
         client.send(Msg.Installed(AppInfo(pkg, device.label(pkg))))
     }
 
+    /** Whether the DNS filter is meant to be on, when it was last started, and how it is, for the parents. */
+    private var filterOn: Boolean? = null
+    private var filterTried = 0L
+    @Volatile private var filterState = ""
+
     /** What Chrome was last set up with. */
     private var webSet: WebSetup? = null
 
@@ -287,6 +292,16 @@ class Engine private constructor(private val ctx: Context) {
         // Chrome's settings, again whenever they change or an allow for a while ends.
         val web = raw.webAt(now)
         if (web != webSet) { if (device.web(web) || !device.owner) webSet = web }
+        // The DNS filter: on by the parents' choice, as device owner; stepping aside on the home network if they say so.
+        val filterWanted = raw.web.filter && device.owner
+        val home = raw.web.homeOwn && client.atHome()
+        FilterVpn.setup = if (home) null else web
+        if (filterWanted != filterOn || (filterWanted && !FilterVpn.running && now - filterTried > 60_000)) {
+            filterTried = now
+            device.filter(filterWanted)
+            filterOn = filterWanted
+        }
+        filterState = when { !filterWanted -> "off"; home -> "home"; FilterVpn.running -> "on"; else -> "starting" }
 
         var day = applyGrants(policy, d.day, now)
         var v = evaluate(policy, day, now)
@@ -417,6 +432,7 @@ class Engine private constructor(private val ctx: Context) {
             device.owner, device.usageAccess, device.overlay, device.guarded, version = version, homeLost = homeLost,
             codeAt = data.value.codeMinute * 60_000, codeMin = data.value.codeMin, codeUntil = data.value.codeUntil,
             windowSec = day.windowSec,
+            filter = filterState,
         )
         // Every half minute while something changes, and at once when the lock does.
         if (client.link != null && status != sentStatus && (changed || sentStatus == null || now - lastStatus > 30_000)) {

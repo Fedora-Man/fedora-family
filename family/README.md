@@ -121,7 +121,14 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
   (off, moderate or strict) for YouTube in Chrome. Every site opens except the ones you block, or, for little kids,
   only the ones you allow. Set it for all kids under **Websites for all kids**, or for one kid under their **Web**
   tab. A kid asks for a site by sharing its link to **Ask a parent**; you answer **Allow**, **Today** or **Not
-  now**. Other browsers stay blocked, as all apps are, unless you allow them. The YouTube app follows its app rule.
+  now**. Other browsers stay blocked, as all apps are, unless you allow them.
+- **Filter every app (DNS).** Turn it on in the same place, for a device set up as device owner. A DNS filter on the
+  device then blocks the sites you block in every app, and makes Google, Bing and DuckDuckGo use SafeSearch and
+  YouTube (the app too) use Restricted Mode. Other lookups go to a family resolver that blocks adult sites and
+  malware: Cloudflare for Families unless you pick CleanBrowsing Family, AdGuard Family or the network's own DNS.
+  It works at home, away and offline from the home hub, and the kid can't turn it off. If you already filter DNS
+  at home, turn on **At home, use the home network's own filter**: on the network where your home hub answers,
+  Family steps aside. The kid's **Web** tab says whether the filter is on.
 - **Weekend.** Pick the family's weekend under **Time for all kids**: Friday and Saturday, Saturday and Sunday,
   Friday only, or Thursday and Friday. The week starts the day after it, and a day's settings can be copied to the
   other school days or the other weekend days.
