@@ -190,6 +190,10 @@ data class Kid(
     val ring: Ring? = null,
     /** The Family Kids version an automatic update was last sent for, so each version is tried once. */
     val autoVersion: String = "",
+    /** This kid's own way Chrome is set up, or null for the family's; their own sites, winning over the family's; and the sites they asked for. */
+    val web: WebRule? = null,
+    val sites: Map<String, SiteRule> = emptyMap(),
+    val siteWishes: List<SiteWish> = emptyList(),
 )
 
 /**
@@ -260,6 +264,9 @@ data class Family(
     /** Named days, such as School or Sick day, and the dates they are on: see [Routine] and [Plan]. */
     val routines: List<Routine> = emptyList(),
     val plans: List<Plan> = emptyList(),
+    /** How Chrome is set up for all kids, and the sites allowed (true) or blocked (false) for all kids: see [WebRule]. */
+    val web: WebRule = WebRule(),
+    val sites: Map<String, Boolean> = emptyMap(),
 ) {
     fun kid(id: String) = kids.firstOrNull { it.id == id }
     fun routine(id: String) = routines.firstOrNull { it.id == id }
@@ -310,6 +317,10 @@ data class KidPolicy(
     /** The routines this kid's plans use, and the plans: see [active]. */
     val routines: List<Routine> = emptyList(),
     val plans: List<Plan> = emptyList(),
+    /** How Chrome is set up, the sites allowed and blocked, and the sites asked for that wait for a parent. */
+    val web: WebRule = WebRule(),
+    val sites: Map<String, SiteRule> = emptyMap(),
+    val siteWishes: List<String> = emptyList(),
     /** Set by [active] only: the calendar is applied, the window plan being counted, and the routine on. */
     @kotlinx.serialization.Transient val resolved: Boolean = false,
     @kotlinx.serialization.Transient val window: String = "",

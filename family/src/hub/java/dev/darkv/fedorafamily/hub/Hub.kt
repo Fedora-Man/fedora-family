@@ -539,6 +539,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
             is Msg.DidChore -> commit(Mutation.KidDidChore(s.id, m.chore), name)
             is Msg.WentOffline -> if (m.to > m.from) commit(Mutation.KidWentOffline(s.id, m.from, m.to), name)
             is Msg.AskApp -> commit(Mutation.KidAskApp(s.id, m.label, m.pkg, m.note), name)
+            is Msg.AskSite -> commit(Mutation.KidAskSite(s.id, m.site, m.note), name)
             is Msg.CommandResult -> if (state.kid(s.id)?.commands?.any { it.id == m.id } == true)
                 commit(Mutation.KidResult(s.id, m.id, m.ok, m.pkg, m.text.take(200)), name)
             is Msg.FileGet -> if (FILE_ID.matches(m.id)) thread("hub-file") { sendFile(s, m.id) }

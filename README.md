@@ -116,6 +116,12 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
   its own. A part of a day goes before a whole day, which goes before the usual week; when two plans of the same kind
   overlap, the one for a kid alone goes first, otherwise the newer one. The kid's device knows its plans for the next
   60 days, so it switches routines on and off by itself, also out of touch, and says which one is on.
+- **Websites (Chrome).** On a device set up as device owner, Family sets up Chrome: no incognito, Chrome's own
+  DNS-over-HTTPS off (so it can't go around a DNS filter at home), SafeSearch, and YouTube's Restricted Mode
+  (off, moderate or strict) for YouTube in Chrome. Every site opens except the ones you block, or, for little kids,
+  only the ones you allow. Set it for all kids under **Websites for all kids**, or for one kid under their **Web**
+  tab. A kid asks for a site by sharing its link to **Ask a parent**; you answer **Allow**, **Today** or **Not
+  now**. Other browsers stay blocked, as all apps are, unless you allow them. The YouTube app follows its app rule.
 - **Weekend.** Pick the family's weekend under **Time for all kids**: Friday and Saturday, Saturday and Sunday,
   Friday only, or Thursday and Friday. The week starts the day after it, and a day's settings can be copied to the
   other school days or the other weekend days.

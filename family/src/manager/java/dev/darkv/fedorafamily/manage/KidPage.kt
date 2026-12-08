@@ -126,7 +126,7 @@ fun KidPage(c: Controller, f: Family, kid: Kid, note: String, onBack: () -> Unit
         // Each tab as wide as its name, scrolling sideways when they don't fit, so no name is ever cut short on a
         // narrow phone or with large text.
         androidx.compose.material3.PrimaryScrollableTabRow(tab, containerColor = Color.Transparent, edgePadding = 4.dp) {
-            listOf("Today", "Time", "Apps", "Guest", "Install", "Settings").forEachIndexed { i, t ->
+            listOf("Today", "Time", "Apps", "Web", "Guest", "Install", "Settings").forEachIndexed { i, t ->
                 Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1, softWrap = false) })
             }
         }
@@ -134,8 +134,9 @@ fun KidPage(c: Controller, f: Family, kid: Kid, note: String, onBack: () -> Unit
             0 -> TodayTab(c, f, kid)
             1 -> TimeTab(c, f, kid)
             2 -> AppsTab(c, f, kid)
-            3 -> GuestTab(c, f, kid)
-            4 -> InstallTab(c, kid, note)
+            3 -> WebTab(c, f, kid)
+            4 -> GuestTab(c, f, kid)
+            5 -> InstallTab(c, kid, note)
             else -> SettingsTab(c, f, kid, onBack)
         }
     }

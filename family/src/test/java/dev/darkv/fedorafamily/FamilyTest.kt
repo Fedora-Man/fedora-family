@@ -1,5 +1,7 @@
 package dev.darkv.fedorafamily
 
+import dev.darkv.fedorafamily.model.webAt
+import dev.darkv.fedorafamily.model.opens
 import dev.darkv.fedorafamily.model.active
 import dev.darkv.fedorafamily.model.AppGroup
 import dev.darkv.fedorafamily.model.BreakRule
@@ -959,4 +961,80 @@ class FamilyTest {
         val old = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
         assertEquals(p.days, old.decodeFromString(KidPolicy.serializer(), dev.darkv.fedorafamily.net.json.encodeToString(KidPolicy.serializer(), p)).days)
     }
+
+    // ---- 0.22.0: Chrome and sites
+
+    @Test fun sitesAreReadFromAddressesLinksAndSharedText() {
+        val siteOf = { t: String -> dev.darkv.fedorafamily.model.siteOf(t) }
+        assertEquals("tiktok.com", siteOf("https://www.TikTok.com/@someone/video/1?x=2"))
+        assertEquals("m.example.co.uk", siteOf("m.example.co.uk:8080/path"))
+        assertEquals("example.com", siteOf("example.com."))
+        assertNull(siteOf("not a site"))
+        assertNull(siteOf("localhost"))
+        assertEquals("kids.example.org", dev.darkv.fedorafamily.model.sharedSite("Look at this https://kids.example.org/page"))
+        // A Play link is an app, not a site.
+        assertNull(dev.darkv.fedorafamily.model.sharedSite("https://play.google.com/store/apps/details?id=org.example"))
+    }
+
+    @Test fun chromeOpensASiteByTheMostSpecificRule() {
+        val opens = { r: dev.darkv.fedorafamily.model.WebRule, b: List<String>, a: List<String>, s: String ->
+            dev.darkv.fedorafamily.model.WebSetup(r, b, a).opens(s)
+        }
+        val all = dev.darkv.fedorafamily.model.WebRule()
+        val only = all.copy(sites = dev.darkv.fedorafamily.model.SiteMode.ONLY_ALLOWED)
+        assertTrue(opens(all, emptyList(), emptyList(), "example.com"))
+        assertFalse(opens(all, listOf("tiktok.com"), emptyList(), "m.tiktok.com"))
+        assertTrue(opens(all, listOf("google.com"), listOf("docs.google.com"), "docs.google.com"))
+        assertFalse(opens(only, emptyList(), emptyList(), "example.com"))
+        assertTrue(opens(only, emptyList(), listOf("khanacademy.org"), "www.khanacademy.org"))
+        assertTrue(opens(all.copy(on = false), listOf("tiktok.com"), emptyList(), "tiktok.com"))
+    }
+
+    @Test fun sitesForAllKidsAndAKidsOwnAndAllowsForToday() {
+        var f = Family(name = "F", kids = listOf(Kid("k", "Sam"), Kid("j", "Jo")))
+        f = f.at(Mutation.KidAskSite("k", "https://www.wikipedia.org/wiki/Cat", "for school"), 1)
+        assertEquals("wikipedia.org", f.kid("k")!!.siteWishes.single().site)
+        assertEquals(listOf("wikipedia.org"), f.policyFor(f.kid("k")!!).siteWishes)
+        f = f.at(Mutation.SetSite(null, "tiktok.com", false), 2)
+        // Allowing for today answers the request; it ends by itself.
+        f = f.at(Mutation.SetSite("k", "wikipedia.org", true, 1_000), 3)
+        assertTrue(f.kid("k")!!.siteWishes.isEmpty())
+        val p = f.policyFor(f.kid("k")!!)
+        assertEquals(listOf("wikipedia.org"), p.webAt(500).allowed)
+        assertEquals(listOf("tiktok.com"), p.webAt(500).blocked)
+        assertEquals(1_000L, p.webAt(500).nextChange)
+        assertTrue(p.webAt(2_000).allowed.isEmpty())
+        // A kid's own rule wins over the one for all kids, and only for that kid.
+        f = f.at(Mutation.SetSite("k", "tiktok.com", true), 4)
+        assertEquals(true, f.policyFor(f.kid("k")!!).sites["tiktok.com"]?.allow)
+        assertEquals(false, f.policyFor(f.kid("j")!!).sites["tiktok.com"]?.allow)
+        // A kid's own settings, and back to the family's.
+        f = f.at(Mutation.SetWeb("j", dev.darkv.fedorafamily.model.WebRule(youtube = dev.darkv.fedorafamily.model.YouTubeMode.STRICT)), 5)
+        assertEquals(dev.darkv.fedorafamily.model.YouTubeMode.STRICT, f.policyFor(f.kid("j")!!).web.youtube)
+        assertEquals(dev.darkv.fedorafamily.model.YouTubeMode.MODERATE, f.policyFor(f.kid("k")!!).web.youtube)
+        f = f.at(Mutation.SetWeb("j", null), 6)
+        assertEquals(dev.darkv.fedorafamily.model.YouTubeMode.MODERATE, f.policyFor(f.kid("j")!!).web.youtube)
+        // Not a site: nothing changes.
+        assertEquals(f, f.at(Mutation.SetSite(null, "nope", false), 7))
+    }
+
+    @Test fun anAllowForTodayEndsWithTheSiteBlockedAgain() {
+        var f = Family(name = "F", kids = listOf(Kid("k", "Sam"), Kid("j", "Jo")))
+        // Blocked for all kids, allowed for Sam today: blocked again after.
+        f = f.at(Mutation.SetSite(null, "tiktok.com", false), 1)
+        f = f.at(Mutation.SetSite("k", "tiktok.com", true, 1_000), 2)
+        val p = f.policyFor(f.kid("k")!!)
+        assertEquals(listOf("tiktok.com"), p.webAt(500).allowed)
+        assertEquals(listOf("tiktok.com"), p.webAt(2_000).blocked)
+        // Sam's own block, allowed today: his own block comes back, also once the family unblocks it.
+        f = f.at(Mutation.SetSite(null, "tiktok.com", null), 3)
+        f = f.at(Mutation.SetSite("j", "games.com", false), 4)
+        f = f.at(Mutation.SetSite("j", "games.com", true, 1_000), 5)
+        assertEquals(listOf("games.com"), f.policyFor(f.kid("j")!!).webAt(2_000).blocked)
+        // Once it has ended, the next change keeps the block for good.
+        f = f.apply(Mutation.SetSite("j", "other.com", true), false, "Mum", 3_000, "2026-12-08", { "x" })
+        assertEquals(SiteRuleOf(false), f.kid("j")!!.sites["games.com"])
+    }
+
+    private fun SiteRuleOf(allow: Boolean) = dev.darkv.fedorafamily.model.SiteRule(allow)
 }

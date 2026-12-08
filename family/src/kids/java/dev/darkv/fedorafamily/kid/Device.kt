@@ -360,6 +360,30 @@ class Device(private val ctx: Context) {
         }
     }
 
+    /**
+     * Sets up Chrome through the managed settings it takes from a device owner, or clears them for null or a rule
+     * that is off. Returns whether it could: only a device owner can.
+     */
+    fun web(setup: dev.darkv.fedorafamily.model.WebSetup?): Boolean {
+        if (!owner) return false
+        val b = android.os.Bundle()
+        val r = setup?.rule
+        if (r != null && r.on) {
+            b.putBoolean("ForceGoogleSafeSearch", r.safeSearch)
+            b.putInt("ForceYouTubeRestrict", r.youtube.ordinal)
+            // No incognito, and no DNS-over-HTTPS of Chrome's own that would go around a family's DNS filter.
+            b.putInt("IncognitoModeAvailability", 1)
+            b.putString("DnsOverHttpsMode", "off")
+            val only = r.sites == dev.darkv.fedorafamily.model.SiteMode.ONLY_ALLOWED
+            b.putStringArray("URLBlocklist", (setup.blocked + if (only) listOf("*") else emptyList()).toTypedArray())
+            b.putStringArray("URLAllowlist", setup.allowed.toTypedArray())
+        }
+        return try {
+            for (pkg in CHROMES) dpm.setApplicationRestrictions(admin, pkg, b)
+            true
+        } catch (_: Exception) { false }
+    }
+
     /** Gives the device back: nothing suspended, nothing restricted. */
     fun release() {
         // Whatever an earlier run of the app suspended is no longer remembered, so free every app.
@@ -370,6 +394,7 @@ class Device(private val ctx: Context) {
         suspended = emptySet()
         restrict(false)
         allowWhileLocked(emptyList())
+        web(null)
         if (!owner) try { dpm.removeActiveAdmin(admin) } catch (_: Exception) {}
     }
 
@@ -381,3 +406,6 @@ class Device(private val ctx: Context) {
         try { dpm.removeActiveAdmin(admin) } catch (_: Exception) {}
     }
 }
+
+/** Chrome, and its Beta, Dev and Canary builds, which take the same managed settings. */
+val CHROMES = listOf("com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary")

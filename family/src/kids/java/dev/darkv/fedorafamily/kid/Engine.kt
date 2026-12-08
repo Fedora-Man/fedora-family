@@ -14,6 +14,8 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import dev.darkv.fedorafamily.JsonFile
+import dev.darkv.fedorafamily.model.webAt
+import dev.darkv.fedorafamily.model.WebSetup
 import dev.darkv.fedorafamily.model.active
 import dev.darkv.fedorafamily.model.ActiveRoutine
 import dev.darkv.fedorafamily.model.countBreaks
@@ -238,6 +240,9 @@ class Engine private constructor(private val ctx: Context) {
         client.send(Msg.Installed(AppInfo(pkg, device.label(pkg))))
     }
 
+    /** What Chrome was last set up with. */
+    private var webSet: WebSetup? = null
+
     /** When airplane mode or Wi-Fi off began (epoch ms), 0 while connected; and whether it has locked the device. */
     private var cutSince = 0L
     private var cutLocked = false
@@ -279,6 +284,9 @@ class Engine private constructor(private val ctx: Context) {
         }
         device.restrict(true)
         device.holdRadios(policy.mustStayOnline(now))
+        // Chrome's settings, again whenever they change or an allow for a while ends.
+        val web = raw.webAt(now)
+        if (web != webSet) { if (device.web(web) || !device.owner) webSet = web }
 
         var day = applyGrants(policy, d.day, now)
         var v = evaluate(policy, day, now)
@@ -654,6 +662,7 @@ class Engine private constructor(private val ctx: Context) {
 
     /** The kid asks for an app that isn't allowed. False when the parents can't be reached. */
     fun askApp(label: String, pkg: String, note: String = "") = client.send(Msg.AskApp(label, pkg, note))
+    fun askSite(site: String, note: String = "") = client.send(Msg.AskSite(site, note))
 
     /** The shelf [pkg] is on: where a parent put it, or its own guess. */
     fun groupOf(policy: KidPolicy, pkg: String): AppGroup = policy.groups[pkg] ?: guessed[pkg] ?: AppGroup.PLAY

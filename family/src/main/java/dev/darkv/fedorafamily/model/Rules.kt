@@ -58,6 +58,9 @@ private fun Family.kidPolicy(kid: Kid) = KidPolicy(
     askStep = kid.askStep,
     askOffUntil = kid.askOffUntil,
     ring = kid.ring,
+    web = webFor(kid),
+    sites = sitesFor(kid),
+    siteWishes = kid.siteWishes.map { it.site },
 ).let { p -> plansFor(kid).let { (r, pl) -> p.copy(routines = r, plans = pl) } }
 
 /**
@@ -343,6 +346,15 @@ sealed class Mutation {
     /** Adds a plan, or changes the one with the same id; a blank id makes a new one. */
     @Serializable data class SetPlan(val plan: Plan) : Mutation()
     @Serializable data class RemovePlan(val id: String) : Mutation()
+    /** How Chrome is set up for [kid], or for all kids when null; a null rule takes a kid back to the family's. */
+    @Serializable data class SetWeb(val kid: String?, val rule: WebRule?) : Mutation()
+    /**
+     * Allows or blocks [site] for [kid], or for all kids when null; null [allow] removes the rule. [until] (epoch ms)
+     * makes it for a while, such as for today; kids only. It also answers the kids' requests for the site.
+     */
+    @Serializable data class SetSite(val kid: String?, val site: String, val allow: Boolean?, val until: Long = 0) : Mutation()
+    @Serializable data class KidAskSite(val kid: String, val site: String, val note: String = "") : Mutation()
+    @Serializable data class DismissSiteRequest(val kid: String, val site: String) : Mutation()
 
     // Made by a hub from what happened on the network or on a kid's device, so that both parents' devices learn it
     @Serializable data class AddParent(val id: String, val name: String, val device: String, val secret: String, val code: String) : Mutation()
@@ -544,6 +556,35 @@ fun Family.apply(
             }
         }
         is Mutation.RemovePlan -> copy(plans = plans.filter { it.id != m.id })
+        is Mutation.SetWeb -> when (m.kid) {
+            null -> if (m.rule == null) this else copy(web = m.rule)
+            else -> withKid(m.kid) { it.copy(web = m.rule) }
+        }
+        is Mutation.SetSite -> {
+            val site = siteOf(m.site) ?: return this
+            fun Kid.answered() = copy(siteWishes = siteWishes.filter { w -> w.site != site })
+            when (m.kid) {
+                null -> copy(
+                    sites = if (m.allow == null) sites - site else (sites + (site to m.allow)).entries.toList().takeLast(500).associate { it.key to it.value },
+                    kids = kids.map { if (m.allow == true) it.answered() else it },
+                )
+                else -> withKid(m.kid) {
+                    // Allows for a while that ended become what they left behind, so the list doesn't grow.
+                    val kept = it.sites.mapNotNull { (s, r) ->
+                        if (r.until == 0L || r.until > now) s to r else r.then?.let { t -> s to SiteRule(t) }
+                    }.toMap()
+                    // For a while, the kid's own rule from before comes back after it.
+                    val before = kept[site]?.let { r -> if (r.until == 0L) r.allow else r.then }
+                    val rule = if (m.until > 0) SiteRule(m.allow ?: true, m.until, before) else SiteRule(m.allow ?: true)
+                    val next = if (m.allow == null) kept - site else (kept + (site to rule)).entries.toList().takeLast(300).associate { e -> e.key to e.value }
+                    it.copy(sites = next).answered().let { k ->
+                        if (m.allow == null) k else k.logged(now, "$who ${if (m.allow) "allowed" else "blocked"} $site" + if (m.until > 0) " for today" else "")
+                    }
+                }
+            }
+        }
+        is Mutation.KidAskSite -> withKid(m.kid) { it.askSite(m.site, now, newId(), m.note) }
+        is Mutation.DismissSiteRequest -> withKid(m.kid) { it.copy(siteWishes = it.siteWishes.filter { w -> w.site != m.site }) }
         is Mutation.AutoUpdate -> if (!autoUpdate || m.url.isBlank()) this else withKid(m.kid) {
             // Each version once, whichever hub sent it first, and not on top of an update already on its way.
             val label = "Family Kids ${m.version}"

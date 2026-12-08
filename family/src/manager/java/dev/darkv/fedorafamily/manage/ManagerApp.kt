@@ -107,6 +107,7 @@ fun ManagerApp(c: Controller) {
                         page == "apps" -> FamilyAppsPage(c, f) { page = "" }
                         page == "time" -> FamilyTimePage(c, f) { page = "" }
                         page == "routines" -> RoutinesPage(c, f) { page = "" }
+                        page == "web" -> FamilyWebPage(c, f) { page = "" }
                         page == "chores" -> ChoresPage(c, f) { page = "" }
                         page == "family" -> FamilyPage(c, f) { page = "" }
                         else -> Home(c, f, link, note) { page = it }
@@ -302,6 +303,22 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
             }
         }
 
+        val siteWishes = f.kids.flatMap { k -> k.siteWishes.map { k to it } }
+        if (siteWishes.isNotEmpty()) {
+            item { SectionTitle("Asking for a site") }
+            items(siteWishes, key = { "sw" + it.first.id + it.second.id }) { (k, w) ->
+                Panel {
+                    Asker(k, icons, "${k.name} asks for ${w.site}", listOf(w.note.takeIf { it.isNotBlank() }?.let { "\u201C$it\u201D" }.orEmpty(), agoText(w.at)).filter { it.isNotEmpty() }.joinToString(" · "))
+                    Dim("Yes opens it in Chrome on their device, with every address under it.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({ c.send(Mutation.SetSite(k.id, w.site, true)) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) { Text("Allow") }
+                        OutlinedButton({ c.send(Mutation.SetSite(k.id, w.site, true, endOfToday())) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) { Text("Today") }
+                        OutlinedButton({ c.send(Mutation.DismissSiteRequest(k.id, w.site)) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) { Text("Not now") }
+                    }
+                }
+            }
+        }
+
         val claims = f.kids.flatMap { k -> k.claims.mapNotNull { cl -> f.chores.firstOrNull { it.id == cl.chore }?.let { Triple(k, cl, it) } } }
         if (claims.isNotEmpty()) {
             item { SectionTitle("Did a task") }
@@ -369,6 +386,7 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
         item { SectionTitle("Rules for all kids") }
         item { AllKids("Apps for all kids", "Which apps every kid can use, unless a kid has their own rule.") { open("apps") } }
         item { AllKids("Time for all kids", "Hours, daily time and breaks, unless a kid has their own.") { open("time") } }
+        item { AllKids("Websites for all kids", webText(f.web) + if (f.sites.isEmpty()) "" else " · ${f.sites.size} site" + if (f.sites.size == 1) "" else "s") { open("web") } }
         item {
             val today = LocalDate.now().toString()
             val next = f.plans.filter { it.to >= today }.minByOrNull { it.from }

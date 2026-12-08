@@ -216,6 +216,10 @@ sealed class Msg {
     @Serializable @SerialName("askApp")
     data class AskApp(val label: String, val pkg: String = "", val note: String = "") : Msg()
 
+    /** The kid asks for a site, shared to Family Kids from a browser or another app. */
+    @Serializable @SerialName("askSite")
+    data class AskSite(val site: String, val note: String = "") : Msg()
+
     /**
      * App icons as small PNGs in base64, by package. From kids' devices to the hub, and from the hub to parents'.
      * Between hubs, [at] says when each one came from a kid's device, so that the newest wins everywhere; see [iconWins].
