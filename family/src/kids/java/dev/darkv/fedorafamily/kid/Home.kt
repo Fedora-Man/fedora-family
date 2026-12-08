@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.darkv.fedorafamily.model.kidDay
 import dev.darkv.fedorafamily.model.AppGroup
 import dev.darkv.fedorafamily.model.AppInfo
 import dev.darkv.fedorafamily.model.AppMode
@@ -249,7 +250,7 @@ class HomeActivity : ComponentActivity() {
         var tab by rememberSaveable { mutableStateOf<AppGroup?>(null) }
         val shown = tab?.takeIf { it in shelves }
         val visible = if (shown == null) open else open.filter { groupOf(it) == shown }
-        val recent = answer?.takeIf { System.currentTimeMillis() - it.at < 15 * 60_000L }
+        val recent = answer?.takeIf { KidClock.now() - it.at < 15 * 60_000L }
 
         LazyVerticalGrid(
             GridCells.Adaptive(if (little) 150.dp else 116.dp), Modifier.fillMaxSize(),
@@ -357,7 +358,7 @@ class HomeActivity : ComponentActivity() {
                 if (policy != null) Text(mood, Modifier.align(Alignment.BottomEnd), fontSize = 26.sp)
             }
             Column(Modifier.weight(1f)) {
-                val hour = LocalTime.now().hour
+                val hour = KidClock.time().hour
                 val hello = when (hour) {
                     in 5..11 -> tx("Good morning", "صباح الخير")
                     in 12..16 -> tx("Good afternoon", "مساء الخير")
@@ -379,8 +380,9 @@ class HomeActivity : ComponentActivity() {
 
     /** When today's hours end, so the end of the day isn't a surprise. */
     private fun nextText(policy: KidPolicy): String? {
-        val rule = policy.days.getOrNull(dayIndex(java.time.LocalDate.now())) ?: return null
-        if (rule.close >= 24 * 60) return null
+        val rule = policy.days.getOrNull(dayIndex(kidDay(policy.days, KidClock.now()).date)) ?: return null
+        // Open until midnight says nothing new; past midnight it does.
+        if (rule.close == 24 * 60) return null
         val t = LocalTime.of(rule.close / 60 % 24, rule.close % 60).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
         return tx("Open until $t", "مفتوح حتى $t")
     }

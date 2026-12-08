@@ -16,7 +16,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -27,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.darkv.fedorafamily.model.KidPolicy
+import dev.darkv.fedorafamily.model.askOpensAt
+import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -37,8 +41,8 @@ import java.time.format.FormatStyle
 fun backText(unlockAt: Long, tick: Int = 0): String {
     val t = Instant.ofEpochMilli(unlockAt).atZone(ZoneId.systemDefault())
     val time = t.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
-    val left = ((unlockAt - System.currentTimeMillis()) / 1000).toInt()
-    val today = java.time.LocalDate.now()
+    val left = ((unlockAt - KidClock.now()) / 1000).toInt()
+    val today = KidClock.today()
     return when {
         left <= 0 -> tx("Opening…", "يُفتح الآن…")
         left < 12 * 3600 && t.toLocalDate() == today -> tx("Back in ${kidDuration(left)}, at $time", "يعود بعد ${kidDuration(left)}، الساعة $time")
@@ -63,6 +67,31 @@ fun AskTime(engine: Engine, policy: KidPolicy?) {
         Text(
             tx("👀 Waiting for a parent… (you asked for ${kidMinutes(pending.minutes)})", "👀 ننتظر أحد الوالدين… (طلبت ${kidMinutes(pending.minutes)})"),
             color = MaterialTheme.colorScheme.primary,
+        )
+        return
+    }
+    // A wait after recent asks or a parent's lock, or asking turned off: say when, and count down to it.
+    val opens = policy?.askOpensAt() ?: 0L
+    var now by remember { mutableLongStateOf(KidClock.now()) }
+    LaunchedEffect(opens) {
+        while (now < opens) {
+            delay(1000)
+            now = KidClock.now()
+        }
+    }
+    if (now < opens) {
+        val off = (policy?.askOffUntil ?: 0L) > now
+        val at = Instant.ofEpochMilli(opens).atZone(ZoneId.systemDefault())
+        val time = at.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+        val today = at.toLocalDate() == KidClock.today()
+        Text(
+            when {
+                off && opens == Long.MAX_VALUE -> tx("A parent turned asking off for now.", "أوقف أحد الوالدين الطلبات حاليًا.")
+                off && !today -> tx("A parent turned asking off until tomorrow.", "أوقف أحد الوالدين الطلبات حتى الغد.")
+                off -> tx("A parent turned asking off until $time.", "أوقف أحد الوالدين الطلبات حتى الساعة $time.")
+                else -> tx("⏳ You can ask again at $time", "⏳ يمكنك الطلب مجددًا الساعة $time")
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         return
     }

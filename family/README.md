@@ -86,7 +86,7 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
 - **Update** next to a kid's name, on the admin's phone, when a newer Family Kids is out. Tap it to update that kid's
   device or every kid's at once (see [How do the kids' devices get updates?](#how-do-the-kids-devices-get-updates)).
 - **Rules for all kids**: apps, time and tasks that apply to every kid unless a kid has their own.
-- **Family**: the parents, the home hub, and the family's name.
+- **Family**: the parents, the home hub, updates, and the family's name.
 - A chip under the family's name shows the connection at a glance; tap it for the details, such as the address to
   type into a device that can't find the family.
 
@@ -94,16 +94,21 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
 
 | Tab | What's there |
 | --- | --- |
-| **Today** | Time used, bonus time (+15 min, +30 min, +1 h), **Lock the device now**, **Open outside its hours**, the **Emergency code**, most-used apps and the activity log |
+| **Today** | Time used, bonus time (+15 min, +30 min, +1 h), **Lock the device now**, **Open outside its hours**, the **Emergency code**, **Ring device**, **Asking for more time** on or off, most-used apps and the activity log |
 | **Time** | Opening hours and daily screen time for each day of the week, **Learn first**, and **Breaks**; a kid's own settings win over the ones for all kids |
-| **Apps** | Allow or block each app, with filters (All, Allowed, Blocked, Asked for), a daily limit per app, its shelf on the kid's home screen, and **Allow all Learn apps** |
+| **Apps** | Allow or block each app, with filters (All, Allowed, Blocked, Asked for), a daily limit per app, its shelf on the kid's home screen, **Allow all Learn apps**, and **Essential apps** |
 | **Install** | Send an app from Google Play (or an APK) to the kid's device, and see what is waiting there |
-| **Settings** | Staying connected, the kid's home screen style and language, rename, and remove from the family |
+| **Settings** | Out of touch (keep the rules, or lock), the kid's home screen style and language, rename, and remove from the family |
 
 **The rules in detail**
 
 - **Opening hours and screen time.** The device opens at the start time and locks at the end time or when the day's
   time is used up, whichever comes first. A day can have no limit, or no screen time at all.
+- **Hours past midnight.** A day can lock on the next day, up to noon: pick **Next day** by the lock time, for
+  example Thursday from 08:00 to 00:30 on Friday. Before you save, the day reads **Opens Thu 08:00 → Locks Fri 00:30**
+  with how long it is open and how long it then stays locked. Until it locks, the time after midnight is still
+  Thursday's: Thursday's daily time, app limits and bonus. Friday starts counting at 00:30. Hours that would run into
+  the next day's hours can't be saved.
 - **Weekend.** Pick the family's weekend under **Time for all kids**: Friday and Saturday, Saturday and Sunday,
   Friday only, or Thursday and Friday. The week starts the day after it, and a day's settings can be copied to the
   other school days or the other weekend days.
@@ -114,12 +119,29 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
 - **App limits.** An allowed app can have its own daily limit on top of the device's.
 - **Always allowed.** Such an app works even while the device is locked and doesn't use up time, for example the
   phone app or a reading app.
+- **Essential apps.** Under the kid's **Apps**, **Essential apps** lists the apps that look like the phone, clock,
+  camera or prayer times. They are only suggestions: nothing changes until you tick some and tap **Set as Always
+  allowed**.
+- **Asking for more time.** A kid asks from the lock screen, including during a break and on your lock (from 10
+  minutes after you locked it). After each ask without a yes, the next one waits longer: 5, 10, 20, 40, then at most
+  60 minutes. A yes starts over, and each hour without asking takes a step off. On the kid's **Today** tab (or for all
+  kids under **Time for all kids**), turn asking **Off until tomorrow** or **Off** until you turn it back on. Asking
+  for apps and the emergency code aren't affected.
+- **Ring device.** On the kid's **Today** tab, **Ring device** plays an alarm on the kid's device for up to 2 minutes,
+  also on silent, at the volume you pick (75% unless you change it), with a big **Stop ringing** button on its screen.
+  It reaches the device only while it's in touch.
 - **Bonus time** is for today only. Given after closing time, it opens the device for that long from now.
 - **Tasks to earn time.** Set tasks for all kids, such as "Tidy my room" for 20 minutes. A kid taps **I did it!**,
   you say yes or not yet, and a yes gives the minutes.
-- **Staying connected.** A device out of touch with the family would never get your lock, so a kid's device that
-  can't reach the family for 10 minutes (or 1, 5, 15 or 30, under the kid's **Settings**) locks itself, and opens
-  again once it's back in touch. For a trip, allow it **Offline for 2 h** or **Always allow**.
+- **Out of touch.** A kid's device keeps its rules by itself when it can't reach the family: its hours, daily time,
+  breaks and blocked apps go on as before, and a lock you set before stays on. A kid who joins from 0.19.0 on starts
+  this way. What can't get through meanwhile is a new lock or change, so for that, tap **Stay connected** under the
+  kid's **Settings**: then a device that can't reach the family for 10 minutes (or 1, 5, 15 or 30) locks itself, and
+  opens again once it's back in touch. If a day has no daily limit and is open all day, the kid's page warns you,
+  since that day would be unlimited while out of touch.
+- **Changing the clock doesn't help.** A kid's device goes by the family hub's clock from its last connection, moved
+  on by the time since, so setting the date or time forward while out of touch doesn't bring a fresh day or open
+  hours early.
 - **Split screen and pop-up windows** are switched off on kids' devices, since they would let one app hide beside
   another. Picture-in-picture video still works.
 - **Guest mode.** When a friend or a sibling uses a kid's device, turn on **Guest mode** in the kid's **Guest** tab.
@@ -148,6 +170,8 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
 - **A friendly lock screen** that says why (bedtime, time used up, a break, a parent's lock, out of touch) and when
   it opens again, with buttons to ask for more time and tasks to earn it.
 - **"isn't allowed yet"** with **Ask a parent** when they open a blocked app; the request reaches your phone at once.
+- **Ask for an app from Google Play**: on the app's page in Google Play, **Share**, then **Family Kids**. The kid
+  confirms, with a note if they like, and you get the request with **Allow**, which installs it.
 - **Big kid** (words and times) or **Little kid** (big pictures, hardly any words), in English or Arabic.
 - **For grown-ups**, Family Kids' own settings on the device (the hub's address, what keeps it running, leaving the
   family), opens only with a one-time code: in Family Parents open the kid, then **Settings**, and tap
@@ -172,7 +196,9 @@ keep working when no parent's phone is around. Changes arrive when it next conne
 
 Everything between devices is encrypted. When a device joins, it and the family end up sharing a secret, and every
 connection after that proves both sides have it, so a copy of the app on another device can't take control of a
-joined device or release it. Removing the other parent gives every kid's device a new secret, so the removed phone
+joined device or release it. Joining the family, taking an invite and pairing a home hub work only from the home
+network (or Bluetooth): from anywhere else the hub refuses them, and the home hub's status page with its pairing code
+opens on the home network only. Removing the other parent gives every kid's device a new secret, so the removed phone
 can't reach them any more.
 
 ## The home hub
@@ -281,7 +307,8 @@ in Family Kids; the accessibility service keeps it awake. Honor and Huawei devic
 
 Family Kids closes the common ways round it: it can't be uninstalled while it is device admin, split screen and
 pop-up windows are closed, a device out of touch locks itself, and apps a kid installs stay blocked until you allow
-them. Block **Settings** under the kid's **Apps** so they can't switch permissions off; you can allow it for a moment
+them. Once Family home is the home screen, another one (the tablet maker's own launcher, made the default again) brings
+the kid straight back to Family home, and the kid's page in Family Parents says so. Block **Settings** under the kid's **Apps** so they can't switch permissions off; you can allow it for a moment
 when you need it. Device owner closes the rest: force-stopping the app, safe mode, factory reset, changing the clock
 and airplane mode. If your kids are determined, set it up as
 [device owner](#device-owner-the-strongest-protection).
@@ -336,15 +363,25 @@ Turn it off when the friend leaves, and everything is the kid's again. The kid c
 
 The hubs (the home hub and the parents' phones) look for a new release on GitHub every few hours. When a kid's device
 has an older Family Kids, the admin's phone gets a notification and shows **Update** next to that kid's name. Tap it,
-then **Update** for that kid or **Update all kids**. Nothing updates until the admin says so.
+then **Update** for that kid or **Update all kids**. To skip that from now on, the admin turns on **Update kids'
+devices by themselves** under **Family**, **Updates** (or taps **Update all, and from now on by themselves**): then
+every kid's device gets each new Family Kids once it is out, one try per version.
 
 The kid's device then downloads the new version from GitHub and installs it over the old one, keeping the family and
 its rules. On a [device owner](#device-owner-the-strongest-protection) tablet that happens by itself; on other
 tablets Android may ask someone at the tablet to tap **Update**. While it runs the tag says **Updating…**, and the
 kid's activity shows how it went.
 
-Family Parents and the home hub are updated by hand: install the new APK on the phones, and see
-[Updating](docs/home-hub.md#updating) for the home hub.
+### How does Family Parents get updates?
+
+When a new release is out, Family Parents shows **Family Parents … is out** at the top of its home screen. Tap
+**Allow** once to let it install apps (Android asks this of any app that installs updates), then **Update**. Android
+asks to confirm that first update; after it, Family Parents installs itself, so later updates go through by themselves
+with no tap. Some phone makers still ask each time. **Family**, **Updates** shows which version the phone has and
+whether updates go through by themselves.
+
+The home hub is updated by hand: see [Updating](docs/home-hub.md#updating). Update the home hub and both parents'
+phones together, since a hub only understands changes from versions up to its own.
 
 ### Does it work on Android TV?
 

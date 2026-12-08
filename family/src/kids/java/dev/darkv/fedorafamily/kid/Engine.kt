@@ -75,6 +75,8 @@ data class KidData(
     val selfFrom: String = "",
     /** The day of whoever isn't using the device now: the kid's while a guest is on it, the guest's otherwise. */
     val otherDay: DayState = DayState(),
+    /** What [KidClock] goes by, kept across the app's restarts within one boot. */
+    val clock: KidClock.Anchor? = null,
     /** The last emergency code taken: the minute a parent made it (epoch minutes), how long it unlocks for, and the unlock on this device's clock. */
     val codeMinute: Long = 0,
     val codeMin: Int = 0,
@@ -86,6 +88,8 @@ data class KidData(
     val grownMinute: Long = 0,
     /** The secret before a parent's removal changed it, for codes made from a copy of the family that hasn't heard yet. */
     val oldSecret: String = "",
+    /** Family home was this device's home screen once: from then on, another home screen is a way round the rules. */
+    val homeChosen: Boolean = false,
 )
 
 /** What came of typing an emergency code. */
@@ -115,11 +119,15 @@ class Engine private constructor(private val ctx: Context) {
     /** This app's own version, for the parents to see whether it is up to date. */
     private val version = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() } catch (_: Exception) { "" }
 
+    private val boot = try { android.provider.Settings.Global.getInt(ctx.contentResolver, android.provider.Settings.Global.BOOT_COUNT, 0) } catch (_: Exception) { 0 }
+
     init {
+        val anchor = KidClock.start(data.value.clock, boot)
+        if (anchor != data.value.clock) { data.value = data.value.copy(clock = anchor); file.save(data.value) }
         // An update of this app ends this process, so its result is only known when the new version starts.
         val d = data.value
         if (d.selfUpdate.isNotEmpty() && d.selfFrom != version) {
-            data.value = d.copy(selfUpdate = "", selfFrom = "", done = d.done + (d.selfUpdate to Done(true, "", "", System.currentTimeMillis())))
+            data.value = d.copy(selfUpdate = "", selfFrom = "", done = d.done + (d.selfUpdate to Done(true, "", "", KidClock.now())))
             file.save(data.value)
         }
     }
@@ -227,6 +235,9 @@ class Engine private constructor(private val ctx: Context) {
     /** When airplane mode or Wi-Fi off began (epoch ms), 0 while connected; and whether it has locked the device. */
     private var cutSince = 0L
     private var cutLocked = false
+    /** Family home was chosen once and is no longer the home screen, on a device that isn't device owner. */
+    private var homeLost = false
+    private var lastHomeBack = 0L
     /** When the screen last came on, 0 while it is off. */
     private var awakeSince = 0L
 
@@ -234,7 +245,7 @@ class Engine private constructor(private val ctx: Context) {
     private fun tick() {
         val d = data.value
         val raw = d.policy
-        val now = System.currentTimeMillis()
+        val now = KidClock.now()
         val up = SystemClock.elapsedRealtime()
         // The rules are checked a few times a second, and the time is counted in whole seconds.
         if (lastTick != 0L) carryMs += (up - lastTick).coerceIn(0, 5000)
@@ -254,6 +265,7 @@ class Engine private constructor(private val ctx: Context) {
             guessed = all.associate { it.pkg to it.group }
             essential = device.essential()
             settingsApps = device.settings()
+            checkHome()
             beat.value++
         }
         device.restrict(true)
@@ -360,6 +372,9 @@ class Engine private constructor(private val ctx: Context) {
                 it in blocked || (it !in launchable && subject(it) && stopped(it))
             }
             if (bad != null) showLock(now, device.label(bad), bad, split = split)
+            // Another home screen (the maker's launcher, once Family home was switched off as the default): back to
+            // Family home, where the rules are; an emergency code leaves the device as it is.
+            else if (!sos && device.otherHomeInFront && checkHome()) backHome(now)
             // Installing and uninstalling is for parents to start. Without a request from them, the screen for it is closed.
             else if (front in installers && now >= promptUntil) showLock(now, "Installing or removing apps")
         }
@@ -380,7 +395,7 @@ class Engine private constructor(private val ctx: Context) {
         }
         val status = KidStatus(
             day.day, day.usedSec, day.appSec, day.bonusMin, v.locked, v.reason.name, front.orEmpty(),
-            device.owner, device.usageAccess, device.overlay, device.guarded, version = version,
+            device.owner, device.usageAccess, device.overlay, device.guarded, version = version, homeLost = homeLost,
             codeAt = data.value.codeMinute * 60_000, codeMin = data.value.codeMin, codeUntil = data.value.codeUntil,
         )
         // Every half minute while something changes, and at once when the lock does.
@@ -401,7 +416,7 @@ class Engine private constructor(private val ctx: Context) {
     fun codeRunning(): Boolean {
         val d = data.value
         val p = d.policy ?: return false
-        val now = System.currentTimeMillis()
+        val now = KidClock.now()
         return d.codeUntil > now && now >= d.codeFrom && d.codeMinute * 60_000 >= p.codesEnd
     }
 
@@ -411,7 +426,7 @@ class Engine private constructor(private val ctx: Context) {
         val up = SystemClock.elapsedRealtime()
         if (up < codeWait) return CodeResult.Wait(((codeWait - up + 999) / 1000).toInt())
         val d = data.value
-        val now = System.currentTimeMillis()
+        val now = KidClock.now()
         val secrets = listOf(client.config.value.secret, d.oldSecret).filter { it.isNotEmpty() }.distinct()
         // Codes from the minute the codes were ended on are good; older ones aren't.
         val after = maxOf(d.codeMinute, (d.policy?.codesEnd ?: 0L) / 60_000 - 1)
@@ -441,7 +456,7 @@ class Engine private constructor(private val ctx: Context) {
         if (up < codeWait) return CodeResult.Wait(((codeWait - up + 999) / 1000).toInt())
         val d = data.value
         val secrets = listOf(client.config.value.secret, d.oldSecret).filter { it.isNotEmpty() }.distinct()
-        val minute = checkGrownUpCode(secrets, code, System.currentTimeMillis(), d.grownMinute)
+        val minute = checkGrownUpCode(secrets, code, KidClock.now(), d.grownMinute)
         if (minute == null) {
             val fails = d.codeFails + 1
             data.value = d.copy(codeFails = fails).also(file::save)
@@ -466,6 +481,24 @@ class Engine private constructor(private val ctx: Context) {
         } catch (_: Exception) {
         }
         return true
+    }
+
+    /** Notes when Family home becomes the home screen, and whether it stopped being it since: true when it did. */
+    private fun checkHome(): Boolean {
+        val home = device.isHome
+        if (home && !data.value.homeChosen) synchronized(this) { data.value = data.value.copy(homeChosen = true).also(file::save) }
+        homeLost = !device.owner && !home && data.value.homeChosen
+        return homeLost
+    }
+
+    /** Brings Family home back over another home screen. Pressing Home there leads back here again. */
+    private fun backHome(now: Long) {
+        if (now - lastHomeBack < 1000) return
+        lastHomeBack = now
+        try {
+            ctx.startActivity(Intent(ctx, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+        }
     }
 
     private fun say(text: String) {
@@ -507,6 +540,9 @@ class Engine private constructor(private val ctx: Context) {
     }
 
     private fun onOnline(link: Link) {
+        // From now on the device goes by the hub's clock, whatever its own says.
+        val t = client.hubTime
+        if (t > 0) synchronized(this) { data.value = data.value.copy(clock = KidClock.hub(t, boot)).also(file::save) }
         sentStatus = null
         sendPicture()
         inventoryDue = true
@@ -526,7 +562,7 @@ class Engine private constructor(private val ctx: Context) {
                 synchronized(this) {
                     // Results are kept for a week, also after this hub has taken them: the other parent's hub may
                     // not have heard yet, and then sends the same command again.
-                    val now = System.currentTimeMillis()
+                    val now = KidClock.now()
                     val done = data.value.done.filter { (id, d) -> m.policy.commands.any { it.id == id } || now - d.at < 7 * 86_400_000L }
                         .entries.sortedByDescending { it.value.at }.take(200).associate { it.key to it.value }
                     // Once the hub has a rule for an app, that rule takes over from the hold.
@@ -544,6 +580,7 @@ class Engine private constructor(private val ctx: Context) {
                     file.save(data.value)
                     lastTick = 0
                 }
+                ringer.follow(m.policy.ring)
                 for (c in m.policy.commands) {
                     val d = data.value.done[c.id]
                     if (d != null) link.trySend(Msg.CommandResult(c.id, d.ok, d.pkg, d.text))
@@ -592,6 +629,9 @@ class Engine private constructor(private val ctx: Context) {
 
     val asked = MutableStateFlow("")
 
+    /** Rings the device when a parent looks for it. */
+    val ringer = Ringer(ctx)
+
     fun askTime(minutes: Int, reason: String = "") {
         asked.value = if (client.send(Msg.AskTime(minutes, reason))) tx("Asked. Waiting for a parent… 👀", "تم الطلب. ننتظر أحد الوالدين… 👀")
         else tx("Your parents can't be reached right now. Try again in a bit.", "لا يمكن الوصول إلى والديك الآن. حاول بعد قليل.")
@@ -601,7 +641,7 @@ class Engine private constructor(private val ctx: Context) {
     fun didChore(id: String) = client.send(Msg.DidChore(id))
 
     /** The kid asks for an app that isn't allowed. False when the parents can't be reached. */
-    fun askApp(label: String, pkg: String) = client.send(Msg.AskApp(label, pkg))
+    fun askApp(label: String, pkg: String, note: String = "") = client.send(Msg.AskApp(label, pkg, note))
 
     /** The shelf [pkg] is on: where a parent put it, or its own guess. */
     fun groupOf(policy: KidPolicy, pkg: String): AppGroup = policy.groups[pkg] ?: guessed[pkg] ?: AppGroup.PLAY
@@ -684,7 +724,7 @@ class Engine private constructor(private val ctx: Context) {
     /** What changed for the kid between two policies: a parent answered a request for time, or a task. */
     private fun answered(old: KidPolicy?, new: KidPolicy) {
         if (old == null) return
-        val now = System.currentTimeMillis()
+        val now = KidClock.now()
         fun say(text: String) {
             answer.value = Answer(text, now)
             notify(300, text, tx("From your parents", "من والديك"))
@@ -713,7 +753,7 @@ class Engine private constructor(private val ctx: Context) {
         synchronized(this) {
             val d = data.value
             val self = if (d.selfUpdate == id) d.copy(selfUpdate = "", selfFrom = "") else d
-            data.value = self.copy(done = d.done + (id to Done(ok, pkg, text, System.currentTimeMillis())))
+            data.value = self.copy(done = d.done + (id to Done(ok, pkg, text, KidClock.now())))
             file.save(data.value)
         }
         running.remove(id)
@@ -743,7 +783,7 @@ class Engine private constructor(private val ctx: Context) {
                 val page = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=${c.pkg}")).setPackage(store).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 if (page.resolveActivity(ctx.packageManager) == null) throw Exception("Google Play isn't on that device")
                 // The time first: the engine treats a waiting request with no time left as one that ran out.
-                playUntil = System.currentTimeMillis() + 10 * 60_000
+                playUntil = KidClock.now() + 10 * 60_000
                 playPkg = c.pkg
                 playId = c.id
                 // Give the next check a moment to free Google Play if it was blocked, then open the app's page.
@@ -819,7 +859,7 @@ class InstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                Engine.get(ctx).promptUntil = System.currentTimeMillis() + 3 * 60_000
+                Engine.get(ctx).promptUntil = KidClock.now() + 3 * 60_000
                 try { ctx.startActivity(confirm!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {
                     Engine.get(ctx).finish(id, false, pkg, "Someone has to confirm it on the device, and the device couldn't ask")
                 }

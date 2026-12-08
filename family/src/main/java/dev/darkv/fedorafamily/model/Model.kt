@@ -53,6 +53,16 @@ data class Command(
     val fileId: String = "",
 )
 
+/**
+ * A parent ringing the kid's device to find it: [volume] is the share of the alarm volume, 25 to 100. It rings for
+ * [RING_MINUTES] from [at] (epoch ms), or until stopped on the device or by a parent.
+ */
+@Serializable
+data class Ring(val id: String, val at: Long, val volume: Int = DEFAULT_RING_VOLUME)
+
+const val DEFAULT_RING_VOLUME = 75
+const val RING_MINUTES = 2
+
 /** Where an app sits on the kid's home screen. */
 @Serializable
 enum class AppGroup(val title: String, val emoji: String) {
@@ -68,7 +78,7 @@ data class AppInfo(val pkg: String, val label: String, val system: Boolean = fal
  * empty when the kid only typed a name, and then a parent finds the app on Google Play.
  */
 @Serializable
-data class AppWish(val id: String, val label: String, val pkg: String = "", val at: Long = 0)
+data class AppWish(val id: String, val label: String, val pkg: String = "", val at: Long = 0, val note: String = "")
 
 /** What a kid's device last reported. */
 @Serializable
@@ -92,6 +102,8 @@ data class KidStatus(
     val codeAt: Long = 0,
     val codeMin: Int = 0,
     val codeUntil: Long = 0,
+    /** Family home was the home screen and isn't any more (another launcher was made the default); not on a device owner. */
+    val homeLost: Boolean = false,
 )
 
 @Serializable
@@ -165,6 +177,17 @@ data class Kid(
     val codesEnd: Long = 0,
     /** A parent opened the device until then (epoch ms), whatever its hours, time and breaks say. */
     val unlockUntil: Long = 0,
+    /** When a parent last locked the device (epoch ms). */
+    val lockedAt: Long = 0,
+    /** When the kid last asked for more time (epoch ms), and how many asks lately went without a yes: see [askOpensAt]. */
+    val askAt: Long = 0,
+    val askStep: Int = 0,
+    /** Asking for more time is off until then (epoch ms): a parent turned it off. */
+    val askOffUntil: Long = 0,
+    /** The last time a parent rang the device, or null once a parent stopped it. */
+    val ring: Ring? = null,
+    /** The Family Kids version an automatic update was last sent for, so each version is tried once. */
+    val autoVersion: String = "",
 )
 
 /**
@@ -230,6 +253,8 @@ data class Family(
     val home: HomeHub? = null,
     /** Tasks any kid can do to earn time. */
     val chores: List<Chore> = emptyList(),
+    /** The admin lets the hubs update every kid's Family Kids by themselves when a new release is out. */
+    val autoUpdate: Boolean = false,
 ) {
     fun kid(id: String) = kids.firstOrNull { it.id == id }
 }
@@ -269,6 +294,13 @@ data class KidPolicy(
     val codesEnd: Long = 0,
     /** See [Kid.unlockUntil]. */
     val unlockUntil: Long = 0,
+    /** See [Kid.lockedAt], [Kid.askAt], [Kid.askStep] and [Kid.askOffUntil]. */
+    val lockedAt: Long = 0,
+    val askAt: Long = 0,
+    val askStep: Int = 0,
+    val askOffUntil: Long = 0,
+    /** See [Kid.ring]. */
+    val ring: Ring? = null,
 )
 
 /** A kid device's own count for one day. */

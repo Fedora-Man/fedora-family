@@ -161,7 +161,11 @@ sealed class Msg {
     @Serializable @SerialName("auth")
     data class Auth(val proof: String, val name: String = "", val device: String = "") : Msg()
     @Serializable @SerialName("authResult")
-    data class AuthResult(val ok: Boolean, val proof: String = "", val role: String = "", val error: String = "", val id: String = "") : Msg()
+    data class AuthResult(
+        val ok: Boolean, val proof: String = "", val role: String = "", val error: String = "", val id: String = "",
+        /** The hub's clock (epoch ms), which a kid's device goes by while it can't be reached. 0 from hubs before 0.19.0. */
+        val time: Long = 0,
+    ) : Msg()
     @Serializable @SerialName("ping")
     data object Ping : Msg()
 
@@ -210,7 +214,7 @@ sealed class Msg {
     data class DidChore(val chore: String) : Msg()
     /** A kid asks for an app: by its Google Play id or installed package in [pkg], or only by name in [label]. */
     @Serializable @SerialName("askApp")
-    data class AskApp(val label: String, val pkg: String = "") : Msg()
+    data class AskApp(val label: String, val pkg: String = "", val note: String = "") : Msg()
 
     /**
      * App icons as small PNGs in base64, by package. From kids' devices to the hub, and from the hub to parents'.
@@ -231,13 +235,17 @@ sealed class Msg {
     data class FileEnd(val id: String, val ok: Boolean) : Msg()
 }
 
-/** A release of Family Kids on GitHub: its version, and the link its APK downloads from. */
+/**
+ * A release of Fedora Family on GitHub: its version, and the links its Family Kids APK ([url]) and Family Parents APK
+ * ([parents], empty when the release has none) download from.
+ */
 @Serializable
-data class AppRelease(val version: String, val url: String, val page: String = "")
+data class AppRelease(val version: String, val url: String, val page: String = "", val parents: String = "")
 
 /** Where the hubs look for new releases of the apps. */
 const val RELEASES_API = "https://api.github.com/repos/Fedora-Man/fedora-family/releases/latest"
 private val KIDS_APK = Regex("""FedoraFamily-([0-9][0-9.]*)-kids-release\.apk""")
+private val PARENTS_APK = Regex("""FedoraFamily-([0-9][0-9.]*)-parents-release\.apk""")
 
 /** Whether version [a] (such as "0.14.0") is newer than [b]. An empty [b] is older than any version. */
 fun newerVersion(a: String, b: String): Boolean {
@@ -255,14 +263,16 @@ fun newerVersion(a: String, b: String): Boolean {
 fun kidsRelease(body: String): AppRelease? {
     val r = json.parseToJsonElement(body) as? kotlinx.serialization.json.JsonObject ?: return null
     fun kotlinx.serialization.json.JsonElement?.text() = (this as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
-    val assets = r["assets"] as? kotlinx.serialization.json.JsonArray ?: return null
-    for (a in assets) {
-        val o = a as? kotlinx.serialization.json.JsonObject ?: continue
-        val m = KIDS_APK.matchEntire(o["name"].text()) ?: continue
+    val assets = (r["assets"] as? kotlinx.serialization.json.JsonArray ?: return null).mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+    fun find(apk: Regex) = assets.firstNotNullOfOrNull { o ->
+        val m = apk.matchEntire(o["name"].text()) ?: return@firstNotNullOfOrNull null
         val url = o["browser_download_url"].text()
-        if (url.startsWith("https://github.com/")) return AppRelease(m.groupValues[1].trimEnd('.'), url, r["html_url"].text())
+        if (url.startsWith("https://github.com/")) m.groupValues[1].trimEnd('.') to url else null
     }
-    return null
+    val (version, url) = find(KIDS_APK) ?: return null
+    // The Family Parents APK counts only from the same release.
+    val parents = find(PARENTS_APK)?.takeIf { it.first == version }?.second.orEmpty()
+    return AppRelease(version, url, r["html_url"].text(), parents)
 }
 
 /** Asks GitHub for the newest Family Kids release. Null when it can't be reached or has none. */
@@ -298,6 +308,23 @@ const val ROLE_PENDING = "pending"
 const val ROLE_REMOVED = "removed"
 
 class Frame(val msg: Msg?, val chunk: ByteArray?)
+
+/**
+ * Whether [host] is on a home network rather than the internet: private, link-local and loopback addresses, and the
+ * shared 100.64/10 range that home VPNs such as Tailscale use. Joining a family, taking an invite and pairing a home
+ * hub are only taken from these, and over Bluetooth (no address).
+ */
+fun isHomeAddress(host: String?): Boolean {
+    if (host == null) return true
+    val a = try { java.net.InetAddress.getByName(host.removePrefix("::ffff:").substringBefore('%')) } catch (_: Exception) { return false }
+    if (a.isLoopbackAddress || a.isLinkLocalAddress || a.isSiteLocalAddress) return true
+    val b = a.address
+    return when (b.size) {
+        4 -> (b[0].toInt() and 0xff) == 100 && (b[1].toInt() and 0xc0) == 64
+        16 -> (b[0].toInt() and 0xfe) == 0xfc // Unique local fc00::/7
+        else -> false
+    }
+}
 
 /**
  * A connection to the other side, over a TCP or a Bluetooth socket. Frames are a 4-byte length and a body.
@@ -407,7 +434,7 @@ private fun checkCode(transcript: ByteArray): String {
 }
 
 /** [hub] is the id of the device that answered, when it says. */
-class Joined(val role: String, val secret: ByteArray, val code: String, val hub: String = "")
+class Joined(val role: String, val secret: ByteArray, val code: String, val hub: String = "", val time: Long = 0)
 
 /**
  * The client's half. With [MODE_AUTH], [key] is the device's secret. With [MODE_INVITE] it is [inviteKey].
@@ -427,7 +454,7 @@ fun clientHandshake(link: Link, id: String, mode: String, key: ByteArray?, name:
     if (!result.ok) throw Refused(result.error)
     if (!MessageDigest.isEqual(unb64(result.proof), hmac(authKey, keys.transcript, "hub".toByteArray())))
         throw WrongHub()
-    return Joined(result.role, if (mode == MODE_AUTH) key!! else keys.secret, checkCode(keys.transcript), result.id)
+    return Joined(result.role, if (mode == MODE_AUTH) key!! else keys.secret, checkCode(keys.transcript), result.id, result.time)
 }
 
 /** The hub's half: read who is calling, then [accept] or [refuse] once the caller's proof has been checked. */
@@ -455,7 +482,7 @@ class HubHandshake(private val link: Link) {
         MessageDigest.isEqual(unb64(auth.proof), hmac(key, keys.transcript, "client".toByteArray()))
 
     fun accept(key: ByteArray, role: String, id: String = "") {
-        link.send(Msg.AuthResult(true, b64(hmac(key, keys.transcript, "hub".toByteArray())), role, id = id))
+        link.send(Msg.AuthResult(true, b64(hmac(key, keys.transcript, "hub".toByteArray())), role, id = id, time = System.currentTimeMillis()))
     }
 
     fun refuse(error: String) {

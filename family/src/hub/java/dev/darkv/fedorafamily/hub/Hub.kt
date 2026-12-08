@@ -24,6 +24,7 @@ import dev.darkv.fedorafamily.net.MODE_AUTH
 import dev.darkv.fedorafamily.net.MODE_INVITE
 import dev.darkv.fedorafamily.net.MODE_JOIN
 import dev.darkv.fedorafamily.net.MODE_PAIR
+import dev.darkv.fedorafamily.net.isHomeAddress
 import dev.darkv.fedorafamily.net.Msg
 import dev.darkv.fedorafamily.net.PeerKid
 import dev.darkv.fedorafamily.net.ROLE_KID
@@ -374,6 +375,8 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
             val f = state
             val now = System.currentTimeMillis()
             val me = selfId
+            // New devices and hubs join on the home network only: from the internet, only known devices get in.
+            if (hs.hello.mode != MODE_AUTH && !isHomeAddress(link.remoteHost)) return hs.refuse("lan")
             when (hs.hello.mode) {
                 MODE_INVITE -> {
                     // The admin's invite, taken by the admin's device or the home hub. There is one other parent at most.
@@ -525,6 +528,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
                 listOfNotNull((m.icons[KID_PICTURE_SELF] ?: m.icons[kidPictureKey(s.id)])?.let { kidPictureKey(s.id) to it }), at = null)
             is Msg.Status -> {
                 kidChanged(s.id) { it.copy(status = m.status.copy(at = now)) }
+                autoUpdate()
                 // An emergency code it took while out of touch goes into the log once.
                 val code = m.status
                 if (code.codeAt > (state.kid(s.id)?.lastCode ?: Long.MAX_VALUE) && code.codeMin > 0)
@@ -534,7 +538,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
             is Msg.AskTime -> commit(Mutation.KidAskTime(s.id, m.minutes, m.reason), name)
             is Msg.DidChore -> commit(Mutation.KidDidChore(s.id, m.chore), name)
             is Msg.WentOffline -> if (m.to > m.from) commit(Mutation.KidWentOffline(s.id, m.from, m.to), name)
-            is Msg.AskApp -> commit(Mutation.KidAskApp(s.id, m.label, m.pkg), name)
+            is Msg.AskApp -> commit(Mutation.KidAskApp(s.id, m.label, m.pkg, m.note), name)
             is Msg.CommandResult -> if (state.kid(s.id)?.commands?.any { it.id == m.id } == true)
                 commit(Mutation.KidResult(s.id, m.id, m.ok, m.pkg, m.text.take(200)), name)
             is Msg.FileGet -> if (FILE_ID.matches(m.id)) thread("hub-file") { sendFile(s, m.id) }
@@ -621,18 +625,36 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
         refresh()
     }
 
+    /**
+     * When the admin allowed it, sends the newest Family Kids to every kid's device that has an older one. Devices from
+     * before 0.14.0 don't say their version and are left to the admin.
+     */
+    private fun autoUpdate() {
+        val f = state
+        val r = kidsRelease.value ?: return
+        if (!f.autoUpdate || r.url.isBlank()) return
+        for (k in f.kids) {
+            val has = soft[k.id]?.status?.version.orEmpty()
+            if (has.isNotEmpty() && newerVersion(r.version, has) && k.autoVersion != r.version)
+                commit(Mutation.AutoUpdate(k.id, r.version, r.url), myName)
+        }
+    }
+
     /** A Family Kids release this hub heard of: kept if it is newer, passed on, and told to the admin. */
     private fun learnRelease(found: AppRelease?) {
         val r = found ?: return
         if (r.version.isEmpty()) return
         synchronized(this) {
             val known = kidsRelease.value
-            if (known != null && !newerVersion(r.version, known.version)) return
+            // The same release with the Family Parents link it was passed on without (by a hub before 0.19.0) counts too.
+            val fuller = known != null && known.version == r.version && known.parents.isEmpty() && r.parents.isNotEmpty()
+            if (known != null && !newerVersion(r.version, known.version) && !fuller) return
             kidsRelease.value = r
             releaseFile.save(r)
         }
         peersChanged()
-        if (isAdmin && state.kids.any { k -> newerVersion(r.version, soft[k.id]?.status?.version.orEmpty()) })
+        autoUpdate()
+        if (isAdmin && !state.autoUpdate && state.kids.any { k -> newerVersion(r.version, soft[k.id]?.status?.version.orEmpty()) })
             host.attention("Family Kids ${r.version} is out", "Tap Update next to a kid's name in Family Parents to update their device.")
     }
 

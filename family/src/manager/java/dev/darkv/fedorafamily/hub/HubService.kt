@@ -20,6 +20,7 @@ import dev.darkv.fedorafamily.net.DEFAULT_PORT
 import dev.darkv.fedorafamily.net.newId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -87,7 +88,17 @@ class HubService : Service() {
         else startForeground(1, n)
         val hub = Hubs.find(this) ?: run { stopSelf(); return START_NOT_STICKY }
         hub.start()
+        // A new Family Parents installs by itself once Android allows that without a tap.
+        if (watching == null) watching = scope.launch { hub.kidsRelease.collect { SelfUpdate.maybeAuto(this@HubService, it) } }
         return START_STICKY
+    }
+
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+    private var watching: kotlinx.coroutines.Job? = null
+
+    override fun onDestroy() {
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        super.onDestroy()
     }
 
     companion object {

@@ -1,13 +1,21 @@
 package dev.darkv.fedorafamily.manage
 
+import dev.darkv.fedorafamily.ui.hoursText
 import dev.darkv.fedorafamily.ui.KidPicture
 import dev.darkv.fedorafamily.net.kidPictureKey
+import dev.darkv.fedorafamily.model.kidDay
 import dev.darkv.fedorafamily.model.WEEKEND_CHOICES
 import dev.darkv.fedorafamily.model.breaksFor
 import dev.darkv.fedorafamily.model.BREAK_LENGTH_CHOICES
 import dev.darkv.fedorafamily.model.BREAK_EVERY_CHOICES
 import dev.darkv.fedorafamily.model.BreakRule
 import dev.darkv.fedorafamily.model.OFFLINE_GRACE_CHOICES
+import dev.darkv.fedorafamily.model.ASK_AFTER_LOCK_MIN
+import dev.darkv.fedorafamily.model.unlimitedDays
+import dev.darkv.fedorafamily.model.Essential
+import dev.darkv.fedorafamily.model.essentialSuggestions
+import dev.darkv.fedorafamily.model.DEFAULT_RING_VOLUME
+import dev.darkv.fedorafamily.model.RING_MINUTES
 
 import dev.darkv.fedorafamily.net.newId
 
@@ -36,6 +44,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -123,7 +132,7 @@ fun KidPage(c: Controller, f: Family, kid: Kid, note: String, onBack: () -> Unit
             2 -> AppsTab(c, f, kid)
             3 -> GuestTab(c, f, kid)
             4 -> InstallTab(c, kid, note)
-            else -> SettingsTab(c, kid, onBack)
+            else -> SettingsTab(c, f, kid, onBack)
         }
     }
 }
@@ -135,7 +144,8 @@ private val gap = Arrangement.spacedBy(10.dp)
 private fun TodayTab(c: Controller, f: Family, kid: Kid) {
     val act = LocalActions.current
     val s = kid.status
-    val today = LocalDate.now()
+    // The kid's day: still yesterday while its hours run past midnight.
+    val today = kidDay(f.daysFor(kid), System.currentTimeMillis()).date
     val fresh = s != null && s.day == today.toString()
     val used = if (fresh) s!!.usedSec else 0
     val rule = f.daysFor(kid)[dayIndex(today)]
@@ -158,7 +168,7 @@ private fun TodayTab(c: Controller, f: Family, kid: Kid) {
                 Text(duration(used).replaceFirstChar { it.uppercase() }, fontSize = 34.sp, fontWeight = FontWeight.Bold)
                 Dim(
                     (if (limit >= 0) "of ${minutesText(limit / 60)} today" else "today, no daily limit") +
-                        " · open ${clock(rule.open)}–${clock(rule.close)}",
+                        " · open ${hoursText(rule.open, rule.close)}",
                 )
                 if (limit > 0) LinearProgressIndicator(
                     { (used.toFloat() / limit).coerceIn(0f, 1f) },
@@ -168,6 +178,17 @@ private fun TodayTab(c: Controller, f: Family, kid: Kid) {
                 if (s != null && s.at > 0) Dim("Last heard from at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(s.at))}")
             }
         }
+        if (s != null && s.homeLost) item {
+            Panel {
+                Text(
+                    "Family home is no longer this device's home screen: another launcher was made the default. Family Kids brings " +
+                        "Family home back whenever it opens, but to fix it open Family Kids on the device, For grown-ups, and tap " +
+                        "Use it under Family home screen. Setting the device up as device owner keeps Family home for good.",
+                    color = Warn, fontSize = 14.sp,
+                )
+            }
+        }
+        unlimitedWarning(f, kid)?.let { w -> item { Panel { Text(w, color = Warn, fontSize = 14.sp) } } }
         if (s != null && !s.usageAccess) item {
             Panel { Text("Usage access is off on this device, so time can't be counted and apps can't be blocked. Open Family Kids on it to fix this.", color = Warn) }
         } else if (s != null && !s.deviceOwner && !(s.overlay && s.guarded)) item {
@@ -187,6 +208,8 @@ private fun TodayTab(c: Controller, f: Family, kid: Kid) {
         }
         item { LockPanel(c, kid) }
         item { UnlockPanel(c, kid) }
+        if (kid.secret.isNotEmpty()) item { RingPanel(c, kid) }
+        if (!kid.guest.on) item { AskingPanel(c, listOf(kid), forAll = false) }
 
         val apps = if (fresh) s!!.appSec.entries.filter { it.value >= 60 }.sortedByDescending { it.value }.take(8) else emptyList()
         if (apps.isNotEmpty()) {
@@ -298,13 +321,14 @@ fun whenText(at: Long): String {
 
 /** What is set once and rarely changed: staying connected, the kid's screens, and the kid's place in the family. */
 @Composable
-private fun SettingsTab(c: Controller, kid: Kid, onBack: () -> Unit) {
+private fun SettingsTab(c: Controller, f: Family, kid: Kid, onBack: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var grownUp by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = gap) {
         item { SectionTitle("Staying connected") }
         item { OfflinePanel(c, kid) }
+        unlimitedWarning(f, kid)?.let { w -> item { Panel { Text(w, color = Warn, fontSize = 14.sp) } } }
         item { SectionTitle("${kid.name}'s screen") }
         item { ScreenPanel(c, kid) }
         if (kid.secret.isNotEmpty()) item {
@@ -431,7 +455,7 @@ fun Week(days: List<DayRule>, weekend: List<Int>, onChange: (List<DayRule>) -> U
                 Column(horizontalAlignment = Alignment.End) {
                     if (d.limitMin == 0 || d.close <= d.open) Text("No screen time")
                     else {
-                        Text("${clock(d.open)} – ${clock(d.close)}")
+                        Text(hoursText(d.open, d.close).replace("–", " – "))
                         Dim(if (d.limitMin < 0) "No daily limit" else "${minutesText(d.limitMin)} a day")
                     }
                 }
@@ -440,8 +464,8 @@ fun Week(days: List<DayRule>, weekend: List<Int>, onChange: (List<DayRule>) -> U
     }
     editing?.let { i ->
         val same = (0..6).filter { (it in weekend) == (i in weekend) }
-        DayDialog(DAYS[i], days[i], daysText(same, weekend), { editing = null }) { rule, scope ->
-            onChange(days.mapIndexed { j, old -> if (j == i || scope == 2 || (scope == 1 && j in same)) rule else old })
+        DayDialog(days, i, same, daysText(same, weekend), { editing = null }) { rule, scope ->
+            onChange(weekWith(days, i, same, rule, scope))
             editing = null
         }
     }
@@ -466,6 +490,7 @@ fun FamilyTimePage(c: Controller, f: Family, onBack: () -> Unit) {
                 }
             }
             item { Breaks(f.breaks, "For every kid, unless the kid has their own breaks under their Time tab.") { c.send(Mutation.SetBreaks(null, it)) } }
+            if (f.kids.isNotEmpty()) item { AskingPanel(c, f.kids, forAll = true) }
             val own = f.kids.filter { it.days != null }
             if (own.isNotEmpty()) item {
                 Panel {
@@ -486,14 +511,17 @@ private fun AppsTab(c: Controller, f: Family, kid: Kid) {
     var editing by remember { mutableStateOf<String?>(null) }
     var show by rememberSaveable { mutableIntStateOf(0) }
     var allowLearn by remember { mutableStateOf(false) }
+    var essentials by remember { mutableStateOf(false) }
     fun blocked(pkg: String) = f.ruleFor(kid, pkg).mode == AppMode.BLOCKED
+    // Suggestions only: nothing changes until a parent picks them and confirms.
+    val suggested = essentialSuggestions(kid.installed).filter { f.ruleFor(kid, it.second.pkg).mode != AppMode.ALWAYS }
     val asked = kid.wishes.map { it.pkg }.toSet() + kid.appRequests.map { it.pkg }
     val learn = kid.installed.filter { blocked(it.pkg) && (f.groups[it.pkg] ?: it.group) == AppGroup.LEARN }
     // Allowed apps first: they are what a parent checks most, and the blocked ones are usually many.
     val apps = kid.installed.filter { query.isBlank() || it.label.contains(query.trim(), true) }
         .filter { a -> when (show) { 1 -> !blocked(a.pkg); 2 -> blocked(a.pkg); 3 -> a.pkg in asked; else -> true } }
         .sortedWith(compareBy({ blocked(it.pkg) }, { it.label.lowercase() }))
-    val used = kid.status?.takeIf { it.day == LocalDate.now().toString() }?.appSec.orEmpty()
+    val used = kid.status?.takeIf { it.day == kidDay(f.daysFor(kid), System.currentTimeMillis()).date.toString() }?.appSec.orEmpty()
     val icons by c.icons.collectAsStateWithLifecycle()
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -513,6 +541,9 @@ private fun AppsTab(c: Controller, f: Family, kid: Kid) {
             }
             if (learn.isNotEmpty()) item {
                 TextButton({ allowLearn = true }, contentPadding = PaddingValues(0.dp)) { Text("📚 Allow all ${learn.size} Learn apps") }
+            }
+            if (suggested.isNotEmpty()) item {
+                TextButton({ essentials = true }, contentPadding = PaddingValues(0.dp)) { Text("⭐ Essential apps: ${suggested.size} to look at") }
             }
             if (apps.isEmpty()) item { Dim(if (query.isNotBlank()) "No app matches \"${query.trim()}\"." else "No apps here.") }
         }
@@ -536,6 +567,10 @@ private fun AppsTab(c: Controller, f: Family, kid: Kid) {
         },
         dismissButton = { TextButton({ allowLearn = false }) { Text("Cancel") } },
     )
+    if (essentials) EssentialsDialog(kid.name, suggested, { essentials = false }) { picked ->
+        for (pkg in picked) c.send(Mutation.SetKidApp(kid.id, pkg, AppRule(AppMode.ALWAYS)))
+        essentials = false
+    }
     editing?.let { pkg ->
         val app = kid.installed.firstOrNull { it.pkg == pkg } ?: AppInfo(pkg, pkg)
         AppDialog(
@@ -555,6 +590,39 @@ private fun AppsTab(c: Controller, f: Family, kid: Kid) {
             onGroup = { c.send(Mutation.SetAppGroup(pkg, it)) },
         )
     }
+}
+
+/**
+ * Apps that look essential (phone, clock, camera, prayer times), each with a box to tick. Nothing is ticked at first, and
+ * only the ticked ones become Always allowed once the parent confirms.
+ */
+@Composable
+private fun EssentialsDialog(name: String, suggested: List<Pair<Essential, AppInfo>>, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
+    var picked by remember { mutableStateOf(emptySet<String>()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Essential apps") },
+        text = {
+            LazyColumn {
+                item { Dim("Apps on $name's device that look like a phone, clock, camera or prayer times. Ticked apps become Always allowed: usable while the device is locked, and their time isn't counted. Calls can always be answered, whatever you pick.") }
+                items(suggested, key = { it.second.pkg }) { (kind, a) ->
+                    // The whole row ticks, not just the box.
+                    Row(
+                        Modifier.fillMaxWidth().clickable { picked = if (a.pkg in picked) picked - a.pkg else picked + a.pkg },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.Checkbox(a.pkg in picked, null)
+                        Column {
+                            Text(a.label)
+                            if (!a.label.equals(kind.title, true)) Dim(kind.title)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ onSave(picked.toList()) }, enabled = picked.isNotEmpty()) { Text("Set as Always allowed") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
 }
 
 /**
@@ -819,6 +887,79 @@ fun FamilyAppsPage(c: Controller, f: Family, onBack: () -> Unit) {
  * Airplane mode or Wi-Fi off would keep a parent's lock from reaching the device, so by default it locks then. For a
  * trip, a parent allows it offline for a while, or for good.
  */
+/** Rings the kid's device to find it, at a volume the parent picks. It reaches the device only while it is in touch. */
+@Composable
+private fun RingPanel(c: Controller, kid: Kid) {
+    val now = rememberNow()
+    var volume by remember { mutableStateOf(DEFAULT_RING_VOLUME.toFloat()) }
+    val ringing = kid.ring?.let { maxOf(now, System.currentTimeMillis()) - it.at < RING_MINUTES * 60_000L } == true
+    Panel {
+        Text("🔔 Ring device", fontWeight = FontWeight.SemiBold)
+        Dim("Plays an alarm on ${kid.name}'s device for up to $RING_MINUTES minutes, also on silent, to find it. It reaches the device only while it's in touch.")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Volume", Modifier.padding(end = 12.dp))
+            androidx.compose.material3.Slider(volume, { volume = it }, Modifier.weight(1f), valueRange = 25f..100f, steps = 14)
+            Text("${volume.toInt()}%", Modifier.padding(start = 12.dp).widthIn(min = 44.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton({ c.send(Mutation.RingDevice(kid.id, volume.toInt())) }) { Text(if (ringing) "Ring again" else "Ring") }
+            if (ringing) OutlinedButton({ c.send(Mutation.StopRing(kid.id)) }) { Text("Stop ringing") }
+        }
+    }
+}
+
+/**
+ * Whether kids may ask for more time: on, or off until tomorrow or until turned back on. For one kid, or for [kids]
+ * all at once. App requests and emergency codes aren't affected.
+ */
+@Composable
+fun AskingPanel(c: Controller, kids: List<Kid>, forAll: Boolean) {
+    val now = rememberNow()
+    val off = kids.filter { it.askOffUntil > maxOf(now, System.currentTimeMillis()) }
+    val kid = kids.singleOrNull()?.takeIf { !forAll }
+    fun send(until: Long) = c.send(Mutation.SetAsking(kid?.id, until))
+    Panel {
+        Text("Asking for more time", fontWeight = FontWeight.SemiBold)
+        Text(
+            when {
+                off.isEmpty() -> "On"
+                kid == null && off.size < kids.size -> "Off for " + off.joinToString { it.name }
+                else -> off.maxOf { it.askOffUntil }.let { u ->
+                    if (u == Long.MAX_VALUE) "Off until you turn it back on"
+                    else "Off until " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(u))
+                }
+            },
+            color = if (off.isEmpty()) MaterialTheme.colorScheme.onSurface else Warn,
+        )
+        Dim(
+            (if (kid != null) "${kid.name} can ask" else "Kids can ask") + " from the lock screen. After each ask without a yes, the next one " +
+                "waits longer: 5, 10, 20, 40, then 60 minutes. After you lock the device, asking waits $ASK_AFTER_LOCK_MIN minutes. " +
+                "Asking for apps and emergency codes aren't affected.",
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (off.isNotEmpty()) OutlinedButton({ send(0) }) { Text("Turn on") }
+            if (off.size < kids.size || off.any { it.askOffUntil == Long.MAX_VALUE }) FilledTonalButton({
+                send(LocalDate.now().plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
+            }) { Text("Off until tomorrow") }
+            if (off.size < kids.size || off.any { it.askOffUntil != Long.MAX_VALUE }) TextButton({ send(Long.MAX_VALUE) }) { Text("Off") }
+        }
+    }
+}
+
+/**
+ * A device that keeps its rules offline would have unlimited screen time, while out of touch, on a day with no daily
+ * limit that is open around the clock: says which days, so the parent sets a schedule.
+ */
+fun unlimitedWarning(f: Family, kid: Kid): String? {
+    val offline = kid.allowOffline || kid.offlineUntil > System.currentTimeMillis()
+    val days = unlimitedDays(f.daysFor(kid))
+    if (!offline || days.isEmpty()) return null
+    val names = dev.darkv.fedorafamily.ui.weekOrder(f.weekend).filter { it in days }.map { DAYS[it] }
+    return "${if (names.size > 1) names.dropLast(1).joinToString() + " and " + names.last() else names.single()} ${if (days.size == 1) "has" else "have"} no daily limit and ${if (days.size == 1) "is" else "are"} open all day. " +
+        "${kid.name}'s device keeps its rules when out of touch, so on ${if (days.size == 1) "that day" else "those days"} its time would be unlimited " +
+        "while it can't reach you. Set a daily time or hours under Time."
+}
+
 @Composable
 private fun OfflinePanel(c: Controller, kid: Kid) {
     val now = System.currentTimeMillis()

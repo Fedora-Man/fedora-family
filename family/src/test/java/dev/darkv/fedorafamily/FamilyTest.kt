@@ -29,6 +29,7 @@ import dev.darkv.fedorafamily.model.evaluate
 import dev.darkv.fedorafamily.model.policyFor
 import dev.darkv.fedorafamily.model.ruleFor
 import dev.darkv.fedorafamily.model.wish
+import dev.darkv.fedorafamily.model.askOpensAt
 import dev.darkv.fedorafamily.net.HubHandshake
 import dev.darkv.fedorafamily.net.Link
 import dev.darkv.fedorafamily.net.MODE_AUTH
@@ -657,5 +658,207 @@ class FamilyTest {
         val sos = dev.darkv.fedorafamily.net.emergencyCode(secret, minute, 30)
         if (sos != code) assertNull(dev.darkv.fedorafamily.net.checkGrownUpCode(listOf(secret), sos, now, 0))
         if (sos != code) assertNull(dev.darkv.fedorafamily.net.checkEmergencyCode(listOf(secret), code, now, 0))
+    }
+
+    // ---- 0.18.0
+
+    private fun Family.at(m: Mutation, now: Long, who: String = "Mum") = apply(m, false, who, now, "2026-12-08", { "id$now" })
+
+    @Test fun askingForTimeWaitsLongerAfterEachAskAndAYesStartsOver() {
+        val t = 10_000_000_000L
+        var f = Family(name = "F", kids = listOf(Kid("k", "Sam")))
+        f = f.at(Mutation.KidAskTime("k", 30), t, "Sam")
+        assertEquals(30, f.kids[0].timeRequest!!.minutes)
+        f = f.at(Mutation.DismissTimeRequest("k"), t + 1000)
+        // 5 minutes after the first ask, then 10.
+        assertNull(f.at(Mutation.KidAskTime("k", 30), t + 3 * 60_000L, "Sam").kids[0].timeRequest)
+        f = f.at(Mutation.KidAskTime("k", 15), t + 5 * 60_000L, "Sam")
+        assertEquals(15, f.kids[0].timeRequest!!.minutes)
+        assertEquals(t + 15 * 60_000L, f.policyFor(f.kids[0]).askOpensAt())
+        // A yes starts over: the next ask is free.
+        f = f.at(Mutation.AddBonus("k", 15), t + 6 * 60_000L)
+        assertEquals(0, f.kids[0].askStep)
+        assertNotNull(f.at(Mutation.KidAskTime("k", 30), t + 6 * 60_000L + 1, "Sam").kids[0].timeRequest)
+    }
+
+    @Test fun quietHoursTakeAskStepsOffAndTheWaitStopsAtAnHour() {
+        assertEquals(3, dev.darkv.fedorafamily.model.askStepNow(5, 0, 2 * 3_600_000L))
+        assertEquals(0, dev.darkv.fedorafamily.model.askStepNow(2, 0, 9 * 3_600_000L))
+        assertEquals(60 * 60_000L, dev.darkv.fedorafamily.model.askOpensAt(0, 9, 0, false, 0))
+    }
+
+    @Test fun aParentsLockHoldsAskingForTenMinutesAndAskingCanBeTurnedOff() {
+        val t = 20_000_000_000L
+        var f = Family(name = "F", kids = listOf(Kid("k", "Sam"), Kid("j", "Jo")))
+        f = f.at(Mutation.SetLocked("k", true), t)
+        assertNull(f.at(Mutation.KidAskTime("k", 30), t + 5 * 60_000L, "Sam").kids[0].timeRequest)
+        assertNotNull(f.at(Mutation.KidAskTime("k", 30), t + 10 * 60_000L, "Sam").kids[0].timeRequest)
+        // Off for all kids until turned back on.
+        f = f.at(Mutation.SetAsking(null, Long.MAX_VALUE), t)
+        assertTrue(f.kids.all { it.askOffUntil == Long.MAX_VALUE })
+        assertNull(f.at(Mutation.KidAskTime("j", 30), t + 86_400_000L, "Jo").kids[1].timeRequest)
+        f = f.at(Mutation.SetAsking("j", 0), t + 1)
+        assertEquals(0L, f.kids[1].askOffUntil)
+        assertNotNull(f.at(Mutation.KidAskTime("j", 30), t + 2, "Jo").kids[1].timeRequest)
+        // Off until a moment that has passed is on.
+        assertEquals(0L, f.at(Mutation.SetAsking("j", t - 1), t + 3).kids[1].askOffUntil)
+    }
+
+    @Test fun ringingCarriesTheVolumeAndAParentStopsIt() {
+        var f = Family(name = "F", kids = listOf(Kid("k", "Sam")))
+        f = f.at(Mutation.RingDevice("k", 300), 1000)
+        assertEquals(100, f.policyFor(f.kids[0]).ring!!.volume)
+        f = f.at(Mutation.RingDevice("k"), 2000)
+        assertEquals(dev.darkv.fedorafamily.model.DEFAULT_RING_VOLUME, f.kids[0].ring!!.volume)
+        assertEquals(2000L, f.kids[0].ring!!.at)
+        f = f.at(Mutation.StopRing("k"), 3000)
+        assertNull(f.policyFor(f.kids[0]).ring)
+    }
+
+    @Test fun onlyHomeNetworksMayJoin() {
+        val home = { a: String? -> dev.darkv.fedorafamily.net.isHomeAddress(a) }
+        for (a in listOf(null, "192.168.1.10", "10.0.0.4", "172.16.3.1", "127.0.0.1", "100.101.1.2", "fe80::1", "fd12::3", "::ffff:192.168.1.2"))
+            assertTrue(a.toString(), home(a))
+        for (a in listOf("8.8.8.8", "172.32.0.1", "100.128.0.1", "2001:4860::8888", "nonsense"))
+            assertFalse(a, home(a))
+    }
+
+    @Test fun aSharedPlayLinkBecomesAnAppAndItsName() {
+        val share = { t: String, s: String -> dev.darkv.fedorafamily.model.sharedApp(t, s) }
+        assertEquals("org.example.draw" to "Drawing Pad", share("Check out \"Drawing Pad\" https://play.google.com/store/apps/details?id=org.example.draw&hl=en", ""))
+        assertEquals("org.example.draw" to "Drawing Pad", share("https://play.google.com/store/apps/details?id=org.example.draw", "Drawing Pad"))
+        assertEquals("org.example.draw" to "org.example.draw", share("https://play.google.com/store/apps/details?id=org.example.draw", ""))
+        assertNull(share("https://example.com/page", ""))
+        var f = Family(name = "F", kids = listOf(Kid("k", "Sam")))
+        f = f.at(Mutation.KidAskApp("k", "Drawing Pad", "org.example.draw", "for school art"), 1000, "Sam")
+        assertEquals("for school art", f.kids[0].wishes.single().note)
+    }
+
+    @Test fun essentialAppsAreOnlySuggested() {
+        val apps = listOf(
+            AppInfo("com.google.android.dialer", "Phone", system = true, phone = true),
+            AppInfo("com.google.android.deskclock", "Clock", system = true),
+            AppInfo("com.hihonor.camera", "Camera", system = true),
+            AppInfo("com.example.athan", "Athan: Prayer Times"),
+            AppInfo("com.example.game", "Camera Racer"),
+        )
+        val s = dev.darkv.fedorafamily.model.essentialSuggestions(apps)
+        assertEquals(listOf("com.google.android.dialer", "com.google.android.deskclock", "com.hihonor.camera", "com.example.athan"), s.map { it.second.pkg })
+    }
+
+    // ---- 0.19.0
+
+    @Test fun kidsUpdateByThemselvesOncePerVersionOnlyWhenTheAdminAllows() {
+        var f = Family(name = "F", kids = listOf(Kid("k", "Sam")))
+        val url = "https://github.com/x/FedoraFamily-0.19.0-kids-release.apk"
+        assertTrue(f.at(Mutation.AutoUpdate("k", "0.19.0", url), 1000, "Hub").kids[0].commands.isEmpty())
+        // Only the admin turns it on.
+        assertFalse(f.apply(Mutation.SetAutoUpdate(true), false, "Dad", 1000, "2026-12-08", { "x" }).autoUpdate)
+        f = f.apply(Mutation.SetAutoUpdate(true), true, "Mum", 1000, "2026-12-08", { "x" })
+        assertTrue(f.autoUpdate)
+        f = f.at(Mutation.AutoUpdate("k", "0.19.0", url), 2000, "Hub")
+        assertEquals(CommandType.INSTALL_URL, f.kids[0].commands.single().type)
+        assertEquals("0.19.0", f.kids[0].autoVersion)
+        // A second hub sending the same, or the same again after it failed, does nothing.
+        f = f.at(Mutation.AutoUpdate("k", "0.19.0", url), 3000, "Home hub")
+        assertEquals(1, f.kids[0].commands.size)
+        f = f.at(Mutation.KidResult("k", f.kids[0].commands[0].id, false, text = "no space"), 4000, "Sam")
+        assertTrue(f.at(Mutation.AutoUpdate("k", "0.19.0", url), 5000, "Hub").kids[0].commands.isEmpty())
+        assertEquals(1, f.at(Mutation.AutoUpdate("k", "0.19.1", url), 5000, "Hub").kids[0].commands.size)
+    }
+
+    @Test fun aReleaseNamesBothApps() {
+        fun asset(n: String) = """{"name":"$n","browser_download_url":"https://github.com/o/r/releases/download/v0.19.0/$n"}"""
+        val body = """{"html_url":"https://github.com/o/r/releases/tag/v0.19.0","assets":[${asset("FamilyHub-0.19.0-docker.zip")},${asset("FedoraFamily-0.19.0-kids-release.apk")},${asset("FedoraFamily-0.19.0-parents-release.apk")}]}"""
+        val r = dev.darkv.fedorafamily.net.kidsRelease(body)!!
+        assertEquals("0.19.0", r.version)
+        assertTrue(r.url.endsWith("kids-release.apk"))
+        assertTrue(r.parents.endsWith("parents-release.apk"))
+        // A Family Parents of another version isn't taken.
+        val mixed = """{"assets":[${asset("FedoraFamily-0.19.0-kids-release.apk")},${asset("FedoraFamily-0.18.0-parents-release.apk")}]}"""
+        assertEquals("", dev.darkv.fedorafamily.net.kidsRelease(mixed)!!.parents)
+    }
+
+    @Test fun newKidsKeepTheirRulesOfflineAndUnlimitedDaysAreFound() {
+        val f = family().go(Mutation.Approve("k1", "Lina"))
+        assertTrue(f.kids.single().allowOffline)
+        val days = List(7) { DayRule() }.toMutableList()
+        days[4] = DayRule(0, 24 * 60, -1)
+        days[5] = DayRule(0, 24 * 60, 180)
+        days[6] = DayRule(8 * 60, 20 * 60, -1)
+        assertEquals(listOf(4), dev.darkv.fedorafamily.model.unlimitedDays(days))
+    }
+
+    @Test fun theHubTellsTheKidItsClock() {
+        val (c, h) = pair()
+        val secret = randomBytes(32)
+        val before = System.currentTimeMillis()
+        pool.submit { HubHandshake(h).accept(secret, ROLE_KID) }
+        val j = clientHandshake(c, "kid1", MODE_AUTH, secret, "", "")
+        assertTrue(j.time >= before && j.time <= System.currentTimeMillis())
+    }
+
+    // ---- 0.20.0: hours past midnight
+
+    /** Thursday open until 00:30 Friday; Friday from 09:00. */
+    private val late = KidPolicy(days = List(7) { DayRule(8 * 60, 20 * 60, 120) }.toMutableList().also {
+        it[3] = DayRule(8 * 60, 24 * 60 + 30, 120)
+        it[4] = DayRule(9 * 60, 20 * 60, 120)
+    })
+
+    @Test fun hoursPastMidnightBelongToTheDayTheyStarted() {
+        val kd = dev.darkv.fedorafamily.model.kidDay(late.days, at(0, 15, day = 13), zone)
+        assertEquals("2026-11-12", kd.date.toString())
+        assertEquals(24 * 60 + 15, kd.minute)
+        assertEquals("2026-11-13", dev.darkv.fedorafamily.model.kidDay(late.days, at(0, 30, day = 13), zone).date.toString())
+        // Without hours past midnight, midnight starts the day as before.
+        assertEquals("2026-11-13", dev.darkv.fedorafamily.model.kidDay(policy.days, at(0, 15, day = 13), zone).date.toString())
+    }
+
+    @Test fun aDayOpenPastMidnightLocksThenAndCountsAsThatDay() {
+        val thursday = DayState(day = "2026-11-12", usedSec = 600)
+        val v = evaluate(late, thursday, at(0, 15, day = 13), zone)
+        assertEquals(Reason.OPEN, v.reason)
+        assertEquals(15 * 60, v.leftSec)
+        // Thursday's time used up counts at 00:15 Friday too.
+        assertEquals(Reason.LIMIT, evaluate(late, thursday.copy(usedSec = 120 * 60), at(0, 15, day = 13), zone).reason)
+        // At 00:30 it locks until Friday opens at 09:00.
+        val locked = evaluate(late, thursday, at(0, 30, day = 13), zone)
+        assertEquals(Reason.SCHEDULE, locked.reason)
+        assertEquals(at(9, 0, day = 13), locked.unlockAt)
+        // The count stays Thursday's until then.
+        assertEquals("2026-11-12", applyGrants(late, thursday, at(0, 20, day = 13), zone).day)
+        assertEquals("2026-11-13", applyGrants(late, thursday, at(0, 30, day = 13), zone).day)
+    }
+
+    @Test fun bonusAfterMidnightGoesToTheDayStillOpen() {
+        assertEquals("2026-11-12", dev.darkv.fedorafamily.model.grantDay(late.days, "2026-11-13", at(0, 15, day = 13), zone))
+        assertEquals("2026-11-13", dev.darkv.fedorafamily.model.grantDay(late.days, "2026-11-13", at(1, 0, day = 13), zone))
+        val p = late.copy(grants = listOf(Grant("g", "2026-11-12", 30)))
+        assertEquals(30, applyGrants(p, DayState(day = "2026-11-12"), at(0, 10, day = 13), zone).bonusMin)
+    }
+
+    @Test fun hoursRunningIntoTheNextDaysAreRefused() {
+        val days = late.days.toMutableList()
+        assertTrue(dev.darkv.fedorafamily.model.overlaps(days).isEmpty())
+        days[4] = DayRule(0, 20 * 60, 120)
+        assertEquals(listOf(3), dev.darkv.fedorafamily.model.overlaps(days))
+        // A next day with no screen time doesn't clash.
+        days[4] = DayRule(0, 20 * 60, 0)
+        assertTrue(dev.darkv.fedorafamily.model.overlaps(days).isEmpty())
+        var f = Family(name = "F")
+        f = f.at(Mutation.SetDays(null, late.days), 1)
+        assertEquals(24 * 60 + 30, f.days[3].close)
+        val clash = late.days.toMutableList().also { it[4] = DayRule(0, 20 * 60, 120) }
+        assertEquals(f, f.at(Mutation.SetDays(null, clash), 2))
+        // Up to noon the next day.
+        assertEquals(36 * 60, f.at(Mutation.SetDays(null, List(7) { DayRule(13 * 60, 40 * 60, 60) }), 3).days[0].close)
+    }
+
+    @Test fun timesPastMidnightReadAsTheNextDays() {
+        assertEquals("24:00", dev.darkv.fedorafamily.ui.clock(24 * 60))
+        assertEquals("00:30", dev.darkv.fedorafamily.ui.clock(24 * 60 + 30))
+        assertEquals("07:00–00:30 (next day)", dev.darkv.fedorafamily.ui.hoursText(7 * 60, 24 * 60 + 30))
+        assertEquals("07:00–20:00", dev.darkv.fedorafamily.ui.hoursText(7 * 60, 20 * 60))
     }
 }

@@ -62,6 +62,8 @@ class HubClient(
         private set
     /** The id of the hub on [link], when it said. */
     @Volatile var hubId = ""
+    /** The connected hub's clock when it took this device in (epoch ms), 0 when it didn't say. */
+    @Volatile var hubTime = 0L
         private set
     /** Until when not to move back to a preferred address, after one answered but wouldn't take this device. */
     @Volatile private var preferQuietUntil = 0L
@@ -235,6 +237,7 @@ class HubClient(
                             update { it.copy(state = "joined", secret = b64(j.secret), code = "") }
                             heard = System.currentTimeMillis()
                             hubId = j.hub
+                            hubTime = j.time
                             link = l
                             conn.value = Conn.Online(l.via)
                             onOnline(l)
@@ -267,12 +270,13 @@ class HubClient(
                                 when (e.error) {
                                     "code" -> "That code isn't right, or it has expired"
                                     "busy" -> "That home hub belongs to a family already"
+                                    "lan" -> LAN_ONLY
                                     else -> "The hub refused: ${e.error}"
                                 },
                             )
                         }
                         c.state == "pending" -> reset(Conn.Failed("The request was rejected"))
-                        else -> { first = null; conn.value = Conn.Failed("The hub refused: ${e.error}") }
+                        else -> { first = null; conn.value = Conn.Failed(if (e.error == "lan") LAN_ONLY else "The hub refused: ${e.error}") }
                     }
                 } catch (_: WrongHub) {
                     wrong = true
@@ -293,3 +297,6 @@ class HubClient(
         }
     }
 }
+
+/** Why a hub turned down joining, an invite or pairing from outside the home. */
+const val LAN_ONLY = "Joining works on the home Wi-Fi only. Connect to it and try again"

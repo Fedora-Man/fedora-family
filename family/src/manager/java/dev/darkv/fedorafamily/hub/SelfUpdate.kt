@@ -1,0 +1,136 @@
+package dev.darkv.fedorafamily.hub
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import dev.darkv.fedorafamily.R
+import dev.darkv.fedorafamily.net.AppRelease
+import dev.darkv.fedorafamily.net.newerVersion
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Family Parents updating itself from the release the hubs found on GitHub. Android lets an app update itself without
+ * asking once it installed itself last: after the first update, which Android asks about once, later ones go through
+ * by themselves. Until then the app shows an Update button.
+ */
+object SelfUpdate {
+    /** What the screens show: empty while nothing is going on. */
+    val state = MutableStateFlow("")
+    @Volatile private var busy = false
+
+    fun version(ctx: Context): String = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() } catch (_: Exception) { "" }
+
+    /** Whether [r] has a Family Parents newer than this one. */
+    fun available(ctx: Context, r: AppRelease?): Boolean = r != null && r.parents.isNotEmpty() && newerVersion(r.version, version(ctx))
+
+    /** Whether this app may install APKs at all: Android's "Install unknown apps" for it. */
+    fun allowed(ctx: Context) = Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
+
+    /** Whether an update goes through without a tap: this app installed itself last, and may install. */
+    fun silent(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 31 || !allowed(ctx)) return false
+        return try {
+            val info = ctx.packageManager.getInstallSourceInfo(ctx.packageName)
+            info.installingPackageName == ctx.packageName || (Build.VERSION.SDK_INT >= 34 && info.updateOwnerPackageName == ctx.packageName)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Android's page for allowing this app to install apps. */
+    fun allowIntent(ctx: Context) =
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    /** Updates by itself when that needs no tap; called whenever the hubs learn of a release. */
+    fun maybeAuto(ctx: Context, r: AppRelease?) {
+        if (available(ctx, r) && silent(ctx)) start(ctx, r!!)
+    }
+
+    /** Downloads [r]'s Family Parents and hands it to Android. Installing over this app ends it; it starts again after. */
+    fun start(ctx: Context, r: AppRelease) {
+        if (busy || r.parents.isEmpty()) return
+        busy = true
+        val app = ctx.applicationContext
+        Thread({
+            val apk = File(app.cacheDir, "parents.apk")
+            try {
+                state.value = "Downloading Family Parents ${r.version}…"
+                val conn = URL(r.parents).openConnection() as HttpURLConnection
+                conn.connectTimeout = 20_000
+                conn.readTimeout = 30_000
+                if (conn.responseCode !in 200..299) throw Exception("GitHub answered ${conn.responseCode}")
+                conn.inputStream.use { input -> apk.outputStream().use { input.copyTo(it) } }
+                val archive = app.packageManager.getPackageArchiveInfo(apk.path, 0)
+                if (archive?.packageName != app.packageName) throw Exception("The download isn't Family Parents")
+                val installer = app.packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                val session = installer.openSession(installer.createSession(params))
+                session.openWrite("app.apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                state.value = "Installing Family Parents ${r.version}…"
+                val done = PendingIntent.getBroadcast(
+                    app, 7, Intent(app, SelfUpdateReceiver::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0),
+                )
+                session.commit(done.intentSender)
+            } catch (e: Exception) {
+                failed(e.message ?: "It failed")
+            } finally {
+                apk.delete()
+            }
+        }, "self-update").apply { isDaemon = true; start() }
+    }
+
+    fun failed(why: String) {
+        busy = false
+        state.value = "Couldn't update: $why"
+    }
+
+    /** Android wants a tap: open its prompt, or, while the app isn't on screen, say so in a notification. */
+    fun ask(ctx: Context, prompt: Intent) {
+        busy = false
+        state.value = ""
+        prompt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            ctx.startActivity(prompt)
+        } catch (_: Exception) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel("update", "Updates", NotificationManager.IMPORTANCE_DEFAULT))
+            nm.notify(
+                9, Notification.Builder(ctx, "update").setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("A new Family Parents is ready").setContentText("Tap to update.")
+                    .setContentIntent(PendingIntent.getActivity(ctx, 9, prompt, PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).build(),
+            )
+        }
+    }
+}
+
+class SelfUpdateReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                val prompt = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                else intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                if (prompt != null) SelfUpdate.ask(ctx, prompt) else SelfUpdate.failed("Android didn't say why")
+            }
+            // On success this process ends with the old version; the new one starts by itself.
+            PackageInstaller.STATUS_SUCCESS -> SelfUpdate.state.value = ""
+            else -> SelfUpdate.failed(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "It failed")
+        }
+    }
+}

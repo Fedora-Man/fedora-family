@@ -69,6 +69,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import dev.darkv.fedorafamily.R
+import dev.darkv.fedorafamily.model.kidDay
 import dev.darkv.fedorafamily.model.AppMode
 import dev.darkv.fedorafamily.model.KidPolicy
 import dev.darkv.fedorafamily.model.Reason
@@ -79,6 +80,7 @@ import dev.darkv.fedorafamily.net.Conn
 import dev.darkv.fedorafamily.net.cleanCode
 import dev.darkv.fedorafamily.net.releaseCode
 import dev.darkv.fedorafamily.net.GROWN_UP_MIN
+import dev.darkv.fedorafamily.ui.hoursText
 import dev.darkv.fedorafamily.ui.Dim
 import dev.darkv.fedorafamily.ui.FamilyTheme
 import dev.darkv.fedorafamily.ui.HubAddress
@@ -199,7 +201,7 @@ class LockActivity : ComponentActivity() {
         Text(tx("Time for a break", "وقت الاستراحة"), fontSize = 32.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text(why(v), fontSize = 18.sp, textAlign = TextAlign.Center)
         v.unlockAt?.let { Text(backText(it, tick), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center) }
-        answer?.takeIf { System.currentTimeMillis() - it.at < 15 * 60_000L }?.let { Text(it.text, fontSize = 18.sp, textAlign = TextAlign.Center) }
+        answer?.takeIf { KidClock.now() - it.at < 15 * 60_000L }?.let { Text(it.text, fontSize = 18.sp, textAlign = TextAlign.Center) }
         val always = policy?.rules.orEmpty().filter { it.value.mode == AppMode.ALWAYS }.keys
             .mapNotNull { p -> engine.device.launchIntent(p)?.let { engine.device.label(p) to it } }.sortedBy { it.first }
         if (always.isNotEmpty()) Panel {
@@ -208,7 +210,7 @@ class LockActivity : ComponentActivity() {
                 for ((label, intent) in always) OutlinedButton({ try { startActivity(intent) } catch (_: Exception) {} }) { Text(label) }
             }
         }
-        if (policy?.guest != true && v.reason != Reason.PARENT && v.reason != Reason.OFFLINE && v.reason != Reason.BREAK) Panel { AskTime(engine, policy) }
+        if (policy?.guest != true && v.reason != Reason.OFFLINE) Panel { AskTime(engine, policy) }
         if (policy != null && policy.chores.isNotEmpty() && v.reason != Reason.OFFLINE) Panel {
             Text(tx("⭐ Earn time", "⭐ اربح وقتًا"), fontWeight = FontWeight.SemiBold)
             EarnList(engine, policy)
@@ -417,7 +419,7 @@ class MainActivity : ComponentActivity() {
         }
         val grownUps = grownUntil > 0
         val policy = data.policy
-        val today = LocalDate.now()
+        val today = KidClock.today()
         val d = engine.device
         val trouble = remember(beat) { !d.watching || !d.batteryFree || !d.usageAccess }
 
@@ -429,9 +431,11 @@ class MainActivity : ComponentActivity() {
         )
         if (policy == null) { Dim(tx("Waiting for your rules to arrive.", "ننتظر وصول قواعدك.")) }
         else {
-            val rule = policy.days[dayIndex(today)]
-            val used = if (data.day.day == today.toString()) data.day.usedSec else 0
-            answer?.takeIf { System.currentTimeMillis() - it.at < 15 * 60_000L }?.let { Panel { Text(it.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) } }
+            // The day the rules go by: still yesterday while its hours run past midnight.
+            val kday = kidDay(policy.days, KidClock.now()).date
+            val rule = policy.days[dayIndex(kday)]
+            val used = if (data.day.day == kday.toString()) data.day.usedSec else 0
+            answer?.takeIf { KidClock.now() - it.at < 15 * 60_000L }?.let { Panel { Text(it.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) } }
             Panel {
                 if (v.locked) {
                     Text(why(v), fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -444,10 +448,10 @@ class MainActivity : ComponentActivity() {
                 Dim(
                     tx("Used ${kidDuration(used)} today", "استخدمت ${kidDuration(used)} اليوم") +
                         (if (rule.limitMin >= 0) tx(" of ${kidMinutes(rule.limitMin + data.day.bonusMin)}", " من ${kidMinutes(rule.limitMin + data.day.bonusMin)}") else "") +
-                        tx(" · open ${clock(rule.open)}–${clock(rule.close)}", " · مفتوح ${clock(rule.open)}–${clock(rule.close)}"),
+                        tx(" · open ${hoursText(rule.open, rule.close)}", " · مفتوح ${hoursText(rule.open, rule.close, "اليوم التالي")}"),
                 )
                 if (data.streak >= 2 && !policy.guest) Text(tx("🔥 ${data.streak} days in a row without running out of time", "🔥 ${data.streak} أيام متتالية دون نفاد الوقت"))
-                if (!policy.guest && v.reason != Reason.PARENT && v.reason != Reason.OFFLINE && v.reason != Reason.BREAK) AskTime(engine, policy)
+                if (!policy.guest && v.reason != Reason.OFFLINE) AskTime(engine, policy)
             }
             if (policy.chores.isNotEmpty()) {
                 SectionTitle(tx("⭐ Earn time", "⭐ اربح وقتًا"))

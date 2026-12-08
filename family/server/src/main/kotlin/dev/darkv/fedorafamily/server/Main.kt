@@ -5,6 +5,7 @@ import dev.darkv.fedorafamily.hub.HubHost
 import dev.darkv.fedorafamily.net.DEFAULT_PORT
 import dev.darkv.fedorafamily.net.SERVICE_NAME
 import dev.darkv.fedorafamily.net.SERVICE_TYPE
+import dev.darkv.fedorafamily.net.isHomeAddress
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -62,6 +63,12 @@ val VERSION: String = HomeHub::class.java.`package`?.implementationVersion ?: "u
 private fun status(hub: HomeHub, port: Int) {
     val server = try { HttpServer.create(InetSocketAddress(port), 0) } catch (_: Exception) { return }
     server.createContext("/") { x ->
+        // The pairing code is on this page: the home network only.
+        if (!isHomeAddress(x.remoteAddress?.address?.hostAddress)) {
+            x.sendResponseHeaders(403, -1)
+            x.close()
+            return@createContext
+        }
         val f = hub.familyNow()
         val body = buildString {
             append("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>")

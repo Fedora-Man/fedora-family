@@ -51,6 +51,30 @@
             android:launchMode="singleTask"
             android:taskAffinity="dev.darkv.fedorafamily.lock" />
 
+        <!-- An app shared from Google Play becomes a request to a parent. -->
+        <activity
+            android:name=".kid.ShareActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="Ask a parent"
+            android:taskAffinity="dev.darkv.fedorafamily.share">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- Ringing when a parent looks for the device: a Stop button, also over the device's own lock screen. -->
+        <activity
+            android:name=".kid.RingActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity="dev.darkv.fedorafamily.ring" />
+
         <!-- Sees which app comes to the front, for the rules. Reads no screen content. -->
         <service
             android:name=".kid.WatchService"

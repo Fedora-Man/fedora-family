@@ -7,6 +7,7 @@ import dev.darkv.fedorafamily.ui.KidPicture
 import dev.darkv.fedorafamily.net.kidPictureKey
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.darkv.fedorafamily.model.kidDay
 import dev.darkv.fedorafamily.model.AppMode
 import dev.darkv.fedorafamily.model.AppRule
 import dev.darkv.fedorafamily.model.Family
@@ -187,7 +189,7 @@ fun openFor(kid: Kid, now: Long): OpenFor? {
 
 fun statusLine(f: Family, kid: Kid): String {
     val s = kid.status ?: return if (kid.online) "Connected" else "Hasn't connected yet"
-    val today = LocalDate.now()
+    val today = kidDay(f.daysFor(kid), System.currentTimeMillis()).date
     val used = if (s.day == today.toString()) s.usedSec else 0
     val limit = f.daysFor(kid).getOrNull(dayIndex(today))?.limitMin ?: -1
     val usedText = (if (kid.guest.on) "Guest used " else "Used ") + duration(used) + if (limit >= 0) " of ${minutesText(limit + s.bonusMin)}" else " today"
@@ -238,6 +240,8 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
             }
         }
 
+        item { ParentsUpdate(release) }
+
         if (f.requests.isNotEmpty()) {
             item { SectionTitle("Wants to join") }
             items(f.requests, key = { "r" + it.id }) { r ->
@@ -281,7 +285,7 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
             item { SectionTitle("Asking for an app") }
             items(wishes, key = { "w" + it.first.id + it.second.id }) { (k, w) ->
                 Panel {
-                    Asker(k, icons, "${k.name} asks for ${w.label}", agoText(w.at))
+                    Asker(k, icons, "${k.name} asks for ${w.label}", listOf(w.note.takeIf { it.isNotBlank() }?.let { "\u201C$it\u201D" }.orEmpty(), agoText(w.at)).filter { it.isNotEmpty() }.joinToString(" · "))
                     val there = k.installed.any { it.pkg == w.pkg }
                     Dim(if (there) "It's on their device and blocked. Yes allows it." else "Yes allows it and opens it in Google Play on their device to install.")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -466,6 +470,8 @@ fun FamilyPage(c: Controller, f: Family, onBack: () -> Unit) {
                 }
             }
         }
+        item { SectionTitle("Updates") }
+        item { UpdatesPanel(c, f) }
         if (c.admin) item {
             Panel(Modifier.clickable { renaming = true }) {
                 Text("Family name and your name", fontWeight = FontWeight.SemiBold)
@@ -692,6 +698,9 @@ private fun UpdateDialog(c: Controller, f: Family, k: Kid, r: AppRelease, onDone
                     "The device downloads it from GitHub and installs it. Tablets set up as device owner update by " +
                         "themselves; on others someone taps Update on the tablet the first time.",
                 )
+                TextButton({ c.send(Mutation.SetAutoUpdate(true)); update(all.ifEmpty { listOf(k) }) }, contentPadding = PaddingValues(0.dp)) {
+                    Text("Update all, and from now on by themselves")
+                }
             }
         },
         confirmButton = {
@@ -702,4 +711,69 @@ private fun UpdateDialog(c: Controller, f: Family, k: Kid, r: AppRelease, onDone
         },
         dismissButton = { TextButton(onDone) { Text("Not now") } },
     )
+}
+
+/**
+ * A newer Family Parents than this one: it installs by itself where Android allows that without a tap, and otherwise
+ * says so here with an Update button. Nothing shows while this one is the newest.
+ */
+@Composable
+private fun ParentsUpdate(r: AppRelease?) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val state by dev.darkv.fedorafamily.hub.SelfUpdate.state.collectAsStateWithLifecycle()
+    if (!dev.darkv.fedorafamily.hub.SelfUpdate.available(ctx, r)) return
+    val allowed = remember(rememberResumed()) { dev.darkv.fedorafamily.hub.SelfUpdate.allowed(ctx) }
+    Panel {
+        Text("Family Parents ${r!!.version} is out", fontWeight = FontWeight.SemiBold)
+        Dim(
+            when {
+                state.isNotEmpty() -> state
+                !allowed -> "To update from here, allow Family Parents to install apps. After the next update, later ones install by themselves."
+                else -> "This phone has ${dev.darkv.fedorafamily.hub.SelfUpdate.version(ctx)}. Android asks once; after that, updates install by themselves."
+            },
+        )
+        if (!allowed) FilledTonalButton({ try { ctx.startActivity(dev.darkv.fedorafamily.hub.SelfUpdate.allowIntent(ctx)) } catch (_: Exception) {} }) { Text("Allow") }
+        else if (state.isEmpty() || state.startsWith("Couldn't")) Button({ dev.darkv.fedorafamily.hub.SelfUpdate.start(ctx, r) }) { Text("Update") }
+    }
+}
+
+/** Updating the apps: Family Kids on the kids' devices by itself or by the admin's tap, and this phone's Family Parents. */
+@Composable
+private fun UpdatesPanel(c: Controller, f: Family) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // Read again on coming back from Android's settings.
+    val resumed = rememberResumed()
+    val allowed = remember(resumed) { dev.darkv.fedorafamily.hub.SelfUpdate.allowed(ctx) }
+    val silent = remember(resumed) { dev.darkv.fedorafamily.hub.SelfUpdate.silent(ctx) }
+    Panel {
+        Row(Modifier.clickable(enabled = c.admin) { c.send(Mutation.SetAutoUpdate(!f.autoUpdate)) }, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Update kids' devices by themselves", fontWeight = FontWeight.SemiBold)
+                Dim(
+                    if (f.autoUpdate) "A new Family Kids goes to every kid's device once it's out on GitHub."
+                    else "When a new Family Kids is out, ${if (c.admin) "you" else "the admin"} tap Update next to each kid's name.",
+                )
+            }
+            androidx.compose.material3.Switch(f.autoUpdate, { c.send(Mutation.SetAutoUpdate(it)) }, enabled = c.admin)
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Text("Family Parents on this phone", fontWeight = FontWeight.SemiBold)
+        Dim(
+            "Version ${dev.darkv.fedorafamily.hub.SelfUpdate.version(ctx)}. " + when {
+                silent -> "New versions install by themselves."
+                allowed -> "The next update asks once; later ones install by themselves."
+                else -> "To update it from here, allow it to install apps."
+            },
+        )
+        if (!allowed)
+            TextButton({ try { ctx.startActivity(dev.darkv.fedorafamily.hub.SelfUpdate.allowIntent(ctx)) } catch (_: Exception) {} }, contentPadding = PaddingValues(0.dp)) { Text("Allow installing apps") }
+    }
+}
+
+/** Changes each time the screen comes back to the front, for things that may have changed meanwhile in Android's settings. */
+@Composable
+fun rememberResumed(): Int {
+    var n by remember { mutableIntStateOf(0) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { n++; onPauseOrDispose {} }
+    return n
 }

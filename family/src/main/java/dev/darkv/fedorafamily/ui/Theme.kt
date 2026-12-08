@@ -140,7 +140,11 @@ fun Stepper(text: String, onMinus: () -> Unit, onPlus: () -> Unit, modifier: Mod
     }
 }
 
-fun clock(minutes: Int) = "%02d:%02d".format(minutes / 60, minutes % 60)
+/** A time of day in minutes after midnight, as 07:30. Midnight at the end of the day is 24:00; later is the next day's. */
+fun clock(minutes: Int) = if (minutes == 24 * 60) "24:00" else (minutes % (24 * 60)).let { "%02d:%02d".format(it / 60, it % 60) }
+
+/** A day's hours, as 07:00–20:00, or 07:00–00:30 (next day) when they run past midnight. */
+fun hoursText(open: Int, close: Int, nextDay: String = "next day") = "${clock(open)}–${clock(close)}" + if (close > 24 * 60) " ($nextDay)" else ""
 
 fun duration(seconds: Int): String {
     val m = seconds / 60

@@ -44,9 +44,9 @@ again.
 ## Good to know
 
 - **Range** is about 10 metres, less through walls. Keep the parent's phone in the same room or the next one.
-- **Staying connected** still applies: if the tablet can't reach the family over the network or Bluetooth for the
-  time set under the kid's **Settings** (10 minutes unless you changed it), it locks itself. Pairing first means a
-  trip without Wi-Fi doesn't lock it. For longer stays away from both, allow it **Offline for 2 h**.
+- **Stay connected**, if you turned it on under the kid's **Settings**, still applies: if the tablet can't reach the
+  family over the network or Bluetooth for that time (10 minutes unless you changed it), it locks itself. Pairing
+  first means a trip without Wi-Fi doesn't lock it. For longer stays away from both, allow it **Offline for 2 h**.
 - **Sending a large app** to the tablet works over Bluetooth but is slow. Installs from Google Play are quick, since
   the tablet downloads the app itself.
 - **Device owner tablets** work the same: pairing a phone isn't blocked.

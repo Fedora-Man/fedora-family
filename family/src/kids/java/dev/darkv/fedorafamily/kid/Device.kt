@@ -77,6 +77,16 @@ class Device(private val ctx: Context) {
     /** Screens that are resumed. Since Android 10 both halves of a split screen are; a picture-in-picture video isn't. */
     private val active = LinkedHashSet<String>()
     private var homes = emptySet<String>()
+    /** The screen last brought to the front, as "package/class". */
+    @Volatile private var frontScreen: String? = null
+
+    /**
+     * Another app's home screen is in front, such as the maker's own launcher: the way out of Family home on a device
+     * that isn't device owner, once it is no longer the default. Its other screens, like the recent apps, don't count, nor
+     * the stand-in home screen Settings shows while the device starts.
+     */
+    val otherHomeInFront: Boolean
+        get() = frontScreen?.let { it in homes && it.substringBefore('/') != self && it.substringBefore('/') !in settings() } == true
 
     /** The package of the app on screen, as far as usage access tells. */
     fun foreground(now: Long): String? {
@@ -97,6 +107,7 @@ class Device(private val ctx: Context) {
                         showing.add(key)
                         active.add(key)
                         front = e.packageName
+                        frontScreen = key
                     }
                     // Since Android 10 an app in the other half of a split screen stays resumed; before, it was only paused.
                     UsageEvents.Event.ACTIVITY_STOPPED -> { showing.remove(key); active.remove(key) }
