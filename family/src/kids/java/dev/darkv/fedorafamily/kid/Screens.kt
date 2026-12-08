@@ -69,6 +69,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import dev.darkv.fedorafamily.R
+import dev.darkv.fedorafamily.model.dayUsed
+import dev.darkv.fedorafamily.model.ActiveRoutine
 import dev.darkv.fedorafamily.model.kidDay
 import dev.darkv.fedorafamily.model.AppMode
 import dev.darkv.fedorafamily.model.KidPolicy
@@ -132,6 +134,15 @@ private fun why(v: Verdict) = when (v.reason) {
         "لم يتصل هذا الجهاز بعائلتك منذ فترة. وصّله بشبكة الواي فاي في البيت: اسحب من أعلى الشاشة، أطفئ وضع الطيران وشغّل الواي فاي. يُفتح الجهاز عندما يعود الاتصال.",
     )
     Reason.OPEN -> ""
+}
+
+/** The routine on, as the kid sees it: "🏫 School rules", or "🤒 Sick day until 14:00" for a window. */
+fun routineText(a: ActiveRoutine?): String? {
+    a ?: return null
+    if (a.plan.whole) return tx("${a.routine.title} rules", "${a.routine.title}: قواعد اليوم")
+    val t = java.time.Instant.ofEpochMilli(a.until).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+        .format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))
+    return tx("${a.routine.title} until $t", "${a.routine.title} حتى $t")
 }
 
 private fun opensAt(v: Verdict): String = v.unlockAt?.let { backText(it) }.orEmpty()
@@ -200,6 +211,8 @@ class LockActivity : ComponentActivity() {
         Text(when (v.reason) { Reason.OFFLINE -> "📶"; Reason.BREAK -> "☕"; else -> "🌙" }, fontSize = 56.sp)
         Text(tx("Time for a break", "وقت الاستراحة"), fontSize = 32.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text(why(v), fontSize = 18.sp, textAlign = TextAlign.Center)
+        val on by engine.routine.collectAsStateWithLifecycle()
+        routineText(on)?.let { Text(it, fontSize = 16.sp, textAlign = TextAlign.Center) }
         v.unlockAt?.let { Text(backText(it, tick), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center) }
         answer?.takeIf { KidClock.now() - it.at < 15 * 60_000L }?.let { Text(it.text, fontSize = 18.sp, textAlign = TextAlign.Center) }
         val always = policy?.rules.orEmpty().filter { it.value.mode == AppMode.ALWAYS }.keys
@@ -418,7 +431,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         val grownUps = grownUntil > 0
-        val policy = data.policy
+        // The rules as they are now, with the calendar's routine on.
+        val policy = engine.current ?: data.policy
+        val on by engine.routine.collectAsStateWithLifecycle()
         val today = KidClock.today()
         val d = engine.device
         val trouble = remember(beat) { !d.watching || !d.batteryFree || !d.usageAccess }
@@ -434,9 +449,10 @@ class MainActivity : ComponentActivity() {
             // The day the rules go by: still yesterday while its hours run past midnight.
             val kday = kidDay(policy.days, KidClock.now()).date
             val rule = policy.days[dayIndex(kday)]
-            val used = if (data.day.day == kday.toString()) data.day.usedSec else 0
+            val used = if (data.day.day == kday.toString()) dayUsed(policy, data.day) else 0
             answer?.takeIf { KidClock.now() - it.at < 15 * 60_000L }?.let { Panel { Text(it.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) } }
             Panel {
+                routineText(on)?.let { Text(it, fontWeight = FontWeight.SemiBold) }
                 if (v.locked) {
                     Text(why(v), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     opensAt(v).let { if (it.isNotEmpty()) Dim(it) }

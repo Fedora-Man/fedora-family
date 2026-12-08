@@ -41,7 +41,7 @@ import dev.darkv.fedorafamily.ui.Warn
 import dev.darkv.fedorafamily.ui.clock
 
 @Composable
-private fun Choice(selected: Boolean, text: String, onClick: () -> Unit) {
+fun Choice(selected: Boolean, text: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().selectable(selected, onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected, onClick)
         Text(text)
@@ -50,7 +50,7 @@ private fun Choice(selected: Boolean, text: String, onClick: () -> Unit) {
 
 /** A daily limit: no limit, or a number of minutes in steps of 15. */
 @Composable
-private fun LimitPicker(limit: Int, allowZero: Boolean, onChange: (Int) -> Unit) {
+fun LimitPicker(limit: Int, allowZero: Boolean, onChange: (Int) -> Unit) {
     val low = if (allowZero) 0 else 15
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(limit < 0, { onChange(-1) }, { Text("No limit") })
@@ -67,7 +67,7 @@ fun weekWith(days: List<DayRule>, i: Int, same: List<Int>, rule: DayRule, scope:
     days.mapIndexed { j, old -> if (j == i || scope == 2 || (scope == 1 && j in same)) rule else old }
 
 /** "6 h 30 min", or "17 h" for whole hours. */
-private fun span(min: Int) = listOfNotNull(
+fun span(min: Int) = listOfNotNull(
     (min / 60).takeIf { it > 0 }?.let { "$it h" }, (min % 60).takeIf { it > 0 || min == 0 }?.let { "$it min" },
 ).joinToString(" ")
 
@@ -156,7 +156,7 @@ fun DayDialog(days: List<DayRule>, i: Int, same: List<Int>, alike: String, onDis
 /** Android's clock face for one time of day, in minutes after midnight. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun TimeDialog(title: String, minutes: Int, onDismiss: () -> Unit, onDone: (Int) -> Unit) {
+fun TimeDialog(title: String, minutes: Int, onDismiss: () -> Unit, onDone: (Int) -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val state = androidx.compose.material3.rememberTimePickerState(
         minutes / 60, minutes % 60, is24Hour = android.text.format.DateFormat.is24HourFormat(ctx),

@@ -14,6 +14,8 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import dev.darkv.fedorafamily.JsonFile
+import dev.darkv.fedorafamily.model.active
+import dev.darkv.fedorafamily.model.ActiveRoutine
 import dev.darkv.fedorafamily.model.countBreaks
 import dev.darkv.fedorafamily.model.untilBreak
 import dev.darkv.fedorafamily.model.AppGroup
@@ -161,6 +163,10 @@ class Engine private constructor(private val ctx: Context) {
     private var guessed = emptyMap<String, AppGroup?>()
     /** Seconds of Learn apps still to go today before Play and Watch open, 0 when they are open. */
     val learnLeft = MutableStateFlow(0)
+    /** The rules as they are right now, with the calendar applied; and the routine on, for the screens. */
+    @Volatile var current: KidPolicy? = null
+        private set
+    val routine = MutableStateFlow<ActiveRoutine?>(null)
     /** The latest answer from a parent, to a request for time or a task. */
     val answer = MutableStateFlow<Answer?>(null)
     /** Warnings given today, so each comes once. */
@@ -257,7 +263,10 @@ class Engine private constructor(private val ctx: Context) {
             blockedNow.value = emptySet()
             return
         }
-        val policy = rules(raw)
+        // The rules as they are right now, with the calendar's routine on, if any.
+        val policy = rules(raw).active(now)
+        current = policy
+        if (routine.value?.plan?.id != policy.on?.plan?.id || routine.value?.until != policy.on?.until) routine.value = policy.on
         if (now - appsAt > 60_000) {
             appsAt = now
             val all = device.apps()
@@ -331,6 +340,8 @@ class Engine private constructor(private val ctx: Context) {
         val playing = !v.locked && awake && !keyguard.isKeyguardLocked && counted.isNotEmpty()
         if (playing) {
             day = day.copy(usedSec = day.usedSec + passed, appSec = day.appSec + counted.map { it to (day.appSec[it] ?: 0) + passed })
+            // A window plan's time is its own.
+            if (policy.window.isNotEmpty()) day = day.copy(windowSec = day.windowSec + (policy.window to (day.windowSec[policy.window] ?: 0) + passed))
         }
         // Breaks: play counts towards the next one, and time away from the screen as long as a break counts as one.
         day = countBreaks(policy, day, passed, playing, now)
@@ -397,6 +408,7 @@ class Engine private constructor(private val ctx: Context) {
             day.day, day.usedSec, day.appSec, day.bonusMin, v.locked, v.reason.name, front.orEmpty(),
             device.owner, device.usageAccess, device.overlay, device.guarded, version = version, homeLost = homeLost,
             codeAt = data.value.codeMinute * 60_000, codeMin = data.value.codeMin, codeUntil = data.value.codeUntil,
+            windowSec = day.windowSec,
         )
         // Every half minute while something changes, and at once when the lock does.
         if (client.link != null && status != sentStatus && (changed || sentStatus == null || now - lastStatus > 30_000)) {
@@ -659,7 +671,7 @@ class Engine private constructor(private val ctx: Context) {
     /** Why [pkg] can't be opened now. */
     fun why(pkg: String): AppWhy {
         val d = data.value
-        val p = d.policy ?: return AppWhy.OPEN
+        val p = current ?: d.policy ?: return AppWhy.OPEN
         val today = d.day.day
         return when {
             pkg in d.held -> AppWhy.WAITING
@@ -673,7 +685,7 @@ class Engine private constructor(private val ctx: Context) {
     /** Seconds left today for an app with its own limit, or -1. */
     fun appLeft(pkg: String): Int {
         val d = data.value
-        val rule = d.policy?.ruleFor(pkg) ?: return -1
+        val rule = (current ?: d.policy)?.ruleFor(pkg) ?: return -1
         if (rule.mode != AppMode.ALLOWED || rule.limitMin < 0) return -1
         return ((rule.limitMin + (d.day.appBonus[pkg] ?: 0)) * 60 - (d.day.appSec[pkg] ?: 0)).coerceAtLeast(0)
     }

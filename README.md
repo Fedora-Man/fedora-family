@@ -109,6 +109,13 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
   with how long it is open and how long it then stays locked. Until it locks, the time after midnight is still
   Thursday's: Thursday's daily time, app limits and bonus. Friday starts counting at 00:30. Hours that would run into
   the next day's hours can't be saved.
+- **Routines and the calendar.** A routine is a kind of day, such as 🏫 School, 🏖️ Holiday or 🤒 Sick day, with its own
+  hours, daily time and app rules, and optionally **Only these apps**. Make them under **Routines and calendar**, then
+  put one on dates: for all kids or some, from one date to another, for the whole day or part of it (a Sick day from
+  08:00 to 14:00 with 1 hour). Part of a day has its own screen time; before and after it, the usual day applies with
+  its own. A part of a day goes before a whole day, which goes before the usual week; when two plans of the same kind
+  overlap, the one for a kid alone goes first, otherwise the newer one. The kid's device knows its plans for the next
+  60 days, so it switches routines on and off by itself, also out of touch, and says which one is on.
 - **Weekend.** Pick the family's weekend under **Time for all kids**: Friday and Saturday, Saturday and Sunday,
   Friday only, or Thursday and Friday. The week starts the day after it, and a day's settings can be copied to the
   other school days or the other weekend days.

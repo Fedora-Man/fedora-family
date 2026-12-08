@@ -3,7 +3,11 @@
 The design for Draft 5's 3.1 (routines and calendar overrides) and Draft 6's downtime past midnight, written before any
 code. Agreed choices: a window keeps its own screen time, a routine is one day's settings, a clash goes to the kid's
 own plan and then the newest, and the work ships in two releases: **0.20.0** hours past midnight (done), **0.21.0**
-routines and the calendar.
+routines and the calendar (done, except as noted below).
+
+Not in 0.21.0: the parents' log doesn't yet say when a plan started and ended, and a routine's breaks and Learn first
+can't be set in Family Parents yet (the model has them; a routine keeps the kid's own). Routines and the calendar
+share one page, **Routines and calendar**, rather than two.
 
 Before this, a kid's day came from one place: the weekday's `DayRule` (open, close, daily limit), chosen by
 `evaluate()` in `model/Rules.kt` from the device's date, with `DayState` counting the day under the date's key.

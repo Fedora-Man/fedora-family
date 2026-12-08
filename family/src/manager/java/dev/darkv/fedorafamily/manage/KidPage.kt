@@ -3,6 +3,10 @@ package dev.darkv.fedorafamily.manage
 import dev.darkv.fedorafamily.ui.hoursText
 import dev.darkv.fedorafamily.ui.KidPicture
 import dev.darkv.fedorafamily.net.kidPictureKey
+import dev.darkv.fedorafamily.model.policyFor
+import dev.darkv.fedorafamily.model.DayState
+import dev.darkv.fedorafamily.model.dayUsed
+import dev.darkv.fedorafamily.model.active
 import dev.darkv.fedorafamily.model.kidDay
 import dev.darkv.fedorafamily.model.WEEKEND_CHOICES
 import dev.darkv.fedorafamily.model.breaksFor
@@ -144,11 +148,13 @@ private val gap = Arrangement.spacedBy(10.dp)
 private fun TodayTab(c: Controller, f: Family, kid: Kid) {
     val act = LocalActions.current
     val s = kid.status
-    // The kid's day: still yesterday while its hours run past midnight.
-    val today = kidDay(f.daysFor(kid), System.currentTimeMillis()).date
+    // The rules as they are now, with the calendar's routine; and the kid's day, still yesterday while its hours run past midnight.
+    val now = System.currentTimeMillis()
+    val p = f.policyFor(kid).active(now)
+    val today = kidDay(p.days, now).date
     val fresh = s != null && s.day == today.toString()
-    val used = if (fresh) s!!.usedSec else 0
-    val rule = f.daysFor(kid)[dayIndex(today)]
+    val used = if (fresh) dayUsed(p, DayState(usedSec = s!!.usedSec, windowSec = s.windowSec)) else 0
+    val rule = p.days[dayIndex(today)]
     val limit = if (rule.limitMin < 0) -1 else (rule.limitMin + (if (fresh) s!!.bonusMin else 0)) * 60
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = gap) {
@@ -175,6 +181,7 @@ private fun TodayTab(c: Controller, f: Family, kid: Kid) {
                     Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
                 )
                 Text(statusLine(f, kid), fontWeight = FontWeight.SemiBold)
+                p.on?.let { Text(routineOnText(it), fontWeight = FontWeight.SemiBold) }
                 if (s != null && s.at > 0) Dim("Last heard from at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(s.at))}")
             }
         }

@@ -58,7 +58,7 @@ private fun Family.kidPolicy(kid: Kid) = KidPolicy(
     askStep = kid.askStep,
     askOffUntil = kid.askOffUntil,
     ring = kid.ring,
-)
+).let { p -> plansFor(kid).let { (r, pl) -> p.copy(routines = r, plans = pl) } }
 
 /**
  * How long a kid waits before asking for more time again, by how many asks lately went without a yes: the first ask
@@ -117,6 +117,10 @@ data class Verdict(val reason: Reason, val unlockAt: Long? = null, val leftSec: 
 
 fun dayIndex(date: LocalDate) = date.dayOfWeek.value - 1
 
+/** The time used that counts now: inside a window plan the window's own, else the day's without any window's. */
+fun dayUsed(policy: KidPolicy, state: DayState): Int =
+    if (policy.window.isNotEmpty()) state.windowSec[policy.window] ?: 0 else state.usedSec - state.windowSec.values.sum()
+
 /** The latest a day can lock: noon the next day, in minutes after the day's own midnight. */
 const val LATEST_CLOSE = 36 * 60
 const val DAY_MIN = 24 * 60
@@ -162,12 +166,13 @@ fun grantDay(days: List<DayRule>, today: String, nowMs: Long, zone: ZoneId = Zon
 
 fun evaluate(policy: KidPolicy, state: DayState, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): Verdict {
     if (policy.locked) return Verdict(Reason.PARENT)
+    @Suppress("NAME_SHADOWING") val policy = policy.active(nowMs, zone)
     val kd = kidDay(policy.days, nowMs, zone)
     val today = kd.date
     val rule = policy.days.getOrElse(dayIndex(today)) { DayRule() }
     val minute = kd.minute
     val sameDay = state.day == today.toString()
-    val used = if (sameDay) state.usedSec else 0
+    val used = if (!sameDay) 0 else dayUsed(policy, state)
     val bonus = if (sameDay) state.bonusMin else 0
     val allowed = if (rule.limitMin < 0) -1 else (rule.limitMin + bonus) * 60
 
@@ -238,6 +243,7 @@ fun appBlocked(policy: KidPolicy, state: DayState, pkg: String, today: String): 
  * closing time: later by that much during opening hours, or that long from now outside them.
  */
 fun applyGrants(policy: KidPolicy, state: DayState, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): DayState {
+    @Suppress("NAME_SHADOWING") val policy = policy.active(nowMs, zone)
     val kd = kidDay(policy.days, nowMs, zone)
     val today = kd.date
     var s = if (state.day == today.toString()) state
@@ -330,6 +336,13 @@ sealed class Mutation {
     @Serializable data class RemoveHome(val id: String) : Mutation()
     /** Whether the hubs update every kid's Family Kids by themselves when a new release is out. */
     @Serializable data class SetAutoUpdate(val on: Boolean) : Mutation()
+    /** Adds a routine, or changes the one with the same id; a blank id makes a new one. */
+    @Serializable data class SetRoutine(val routine: Routine) : Mutation()
+    /** Removes a routine, and the plans that use it. */
+    @Serializable data class RemoveRoutine(val id: String) : Mutation()
+    /** Adds a plan, or changes the one with the same id; a blank id makes a new one. */
+    @Serializable data class SetPlan(val plan: Plan) : Mutation()
+    @Serializable data class RemovePlan(val id: String) : Mutation()
 
     // Made by a hub from what happened on the network or on a kid's device, so that both parents' devices learn it
     @Serializable data class AddParent(val id: String, val name: String, val device: String, val secret: String, val code: String) : Mutation()
@@ -506,6 +519,31 @@ fun Family.apply(
         }
         is Mutation.StopRing -> withKid(m.kid) { if (it.ring == null) it else it.copy(ring = null) }
         is Mutation.SetAutoUpdate -> copy(autoUpdate = m.on)
+        is Mutation.SetRoutine -> {
+            val r = m.routine.copy(
+                id = m.routine.id.ifBlank { newId() },
+                name = m.routine.name.trim().take(30).ifBlank { return this },
+                emoji = m.routine.emoji.take(8),
+                day = m.routine.day.let { d -> d.open.coerceIn(0, DAY_MIN).let { o -> DayRule(o, d.close.coerceIn(o, LATEST_CLOSE), d.limitMin.coerceIn(-1, DAY_MIN)) } },
+                learnFirst = m.routine.learnFirst?.coerceIn(0, 180),
+            )
+            copy(routines = if (routines.any { it.id == r.id }) routines.map { if (it.id == r.id) r else it } else (routines + r).takeLast(30))
+        }
+        is Mutation.RemoveRoutine -> copy(routines = routines.filter { it.id != m.id }, plans = plans.filter { it.routine != m.id })
+        is Mutation.SetPlan -> {
+            val p = m.plan
+            val ok = routine(p.routine) != null && runCatching { java.time.LocalDate.parse(p.from); java.time.LocalDate.parse(p.to) }.isSuccess &&
+                p.to >= p.from && (p.start < 0 || (p.start in 0 until DAY_MIN && p.end in p.start + 1..DAY_MIN))
+            if (!ok) this
+            else {
+                val plan = p.copy(id = p.id.ifBlank { newId() }, kids = p.kids.filter { k -> kid(k) != null }.distinct(), made = now,
+                    start = if (p.start < 0) -1 else p.start, end = if (p.start < 0) -1 else p.end)
+                // Plans whose last day is a week past go.
+                val keep = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate().minusDays(PLAN_KEEP_DAYS).toString()
+                copy(plans = (plans.filter { it.id != plan.id && it.to >= keep } + plan).takeLast(MAX_PLANS))
+            }
+        }
+        is Mutation.RemovePlan -> copy(plans = plans.filter { it.id != m.id })
         is Mutation.AutoUpdate -> if (!autoUpdate || m.url.isBlank()) this else withKid(m.kid) {
             // Each version once, whichever hub sent it first, and not on top of an update already on its way.
             val label = "Family Kids ${m.version}"

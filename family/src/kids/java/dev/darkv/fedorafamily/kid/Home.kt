@@ -77,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.darkv.fedorafamily.model.dayUsed
+import dev.darkv.fedorafamily.model.ActiveRoutine
 import dev.darkv.fedorafamily.model.kidDay
 import dev.darkv.fedorafamily.model.AppGroup
 import dev.darkv.fedorafamily.model.AppInfo
@@ -226,6 +228,7 @@ class HomeActivity : ComponentActivity() {
         val v by engine.verdict.collectAsStateWithLifecycle()
         val data by engine.data.collectAsStateWithLifecycle()
         val learnLeft by engine.learnLeft.collectAsStateWithLifecycle()
+        val on by engine.routine.collectAsStateWithLifecycle()
         val answer by engine.answer.collectAsStateWithLifecycle()
         var check by remember { mutableIntStateOf(0) }
         var picking by remember { mutableStateOf(false) }
@@ -242,7 +245,8 @@ class HomeActivity : ComponentActivity() {
         val open = apps.filter { it.pkg !in blocked }
         // Allowed apps that can't be opened just now: their time is used up, or they wait for learning first.
         val waiting = if (v.locked || policy == null) emptyList() else apps.filter {
-            it.pkg in blocked && it.pkg !in data.held && policy.ruleFor(it.pkg).mode == AppMode.ALLOWED
+            // By the rules as they are now: an app a routine doesn't allow isn't "done for today".
+            it.pkg in blocked && it.pkg !in data.held && (engine.current ?: policy).ruleFor(it.pkg).mode == AppMode.ALLOWED
         }
         val (afterLearning, resting) = waiting.partition { engine.why(it.pkg) == AppWhy.LEARN_FIRST }
         fun groupOf(a: AppInfo) = policy?.let { engine.groupOf(it, a.pkg) } ?: a.group ?: AppGroup.PLAY
@@ -259,7 +263,7 @@ class HomeActivity : ComponentActivity() {
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Header(look, policy, v, data.day.usedSec, mood(v, recent, if (policy?.guest == true) 0 else data.streak), little) { picking = true }
+                    Header(look, engine.current ?: policy, on, v, engine.current?.let { dayUsed(it, data.day) } ?: data.day.usedSec, mood(v, recent, if (policy?.guest == true) 0 else data.streak), little) { picking = true }
                     if (recent != null) Banner("💬", recent.text) { engine.answer.value = null }
                     if (v.locked) Resting(v.reason, v.unlockAt, minute)
                     else if (learnLeft > 0) Banner("📚", tx("Learn ${kidDuration(learnLeft)} more to open Play and Watch", "تعلّم ${kidDuration(learnLeft)} أخرى لتفتح اللعب والمشاهدة"))
@@ -339,7 +343,7 @@ class HomeActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Header(look: Look, policy: KidPolicy?, v: Verdict, usedSec: Int, mood: String, little: Boolean, onBuddy: () -> Unit) {
+    private fun Header(look: Look, policy: KidPolicy?, on: ActiveRoutine?, v: Verdict, usedSec: Int, mood: String, little: Boolean, onBuddy: () -> Unit) {
         // A guest gets a wave instead of the kid's buddy or photo, and can't change the kid's.
         val guest = policy?.guest == true
         val accent = if (guest) Look.COLORS[2] else Look.COLORS[look.color]
@@ -373,6 +377,7 @@ class HomeActivity : ComponentActivity() {
                     )
                     if (policy != null) nextText(policy)?.let { Text(it, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
+                routineText(on)?.let { Text(it, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
             }
             if (!v.locked && v.leftSec >= 0) TimeBubble(v.leftSec, usedSec, accent, if (little) 100 else 78)
         }

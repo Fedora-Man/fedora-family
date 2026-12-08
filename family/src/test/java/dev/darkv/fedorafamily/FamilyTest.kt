@@ -1,5 +1,6 @@
 package dev.darkv.fedorafamily
 
+import dev.darkv.fedorafamily.model.active
 import dev.darkv.fedorafamily.model.AppGroup
 import dev.darkv.fedorafamily.model.BreakRule
 import dev.darkv.fedorafamily.model.Kid
@@ -860,5 +861,102 @@ class FamilyTest {
         assertEquals("00:30", dev.darkv.fedorafamily.ui.clock(24 * 60 + 30))
         assertEquals("07:00–00:30 (next day)", dev.darkv.fedorafamily.ui.hoursText(7 * 60, 24 * 60 + 30))
         assertEquals("07:00–20:00", dev.darkv.fedorafamily.ui.hoursText(7 * 60, 20 * 60))
+    }
+
+    // ---- 0.21.0: routines and the calendar
+
+    private val school = dev.darkv.fedorafamily.model.Routine("school", "School", "🏫", DayRule(15 * 60, 19 * 60, 60))
+    private val sick = dev.darkv.fedorafamily.model.Routine("sick", "Sick day", "🤒", DayRule(0, 24 * 60, 60),
+        apps = mapOf("learn" to AppRule()), only = true)
+    private fun plan(id: String, r: String, from: String = today, to: String = from, start: Int = -1, end: Int = -1, kids: List<String> = emptyList(), made: Long = 0) =
+        dev.darkv.fedorafamily.model.Plan(id, r, kids, from, to, start, end, made)
+    private fun KidPolicy.planned(vararg p: dev.darkv.fedorafamily.model.Plan) = copy(routines = listOf(school, sick), plans = p.toList())
+
+    @Test fun aWholeDayPlanTakesThePlaceOfThatDaysHours() {
+        val p = policy.planned(plan("p", "school"))
+        // 08:00 to 20:00 usually; School opens at 15:00 that day.
+        assertEquals(Reason.SCHEDULE, evaluate(p, DayState(), at(10), zone).reason)
+        assertEquals(Reason.OPEN, evaluate(p, DayState(), at(15), zone).reason)
+        assertEquals(Reason.LIMIT, evaluate(p, DayState(day = today, usedSec = 3600), at(16), zone).reason)
+        // The next day is as usual.
+        assertEquals(Reason.OPEN, evaluate(p, DayState(), at(10, day = 13), zone).reason)
+        val a = p.active(at(16), zone).on!!
+        assertEquals("school", a.routine.id)
+        assertEquals(at(0, day = 13), a.until)
+        // Locked before School opens, it says when.
+        assertEquals(at(15), evaluate(p, DayState(), at(10), zone).unlockAt)
+    }
+
+    @Test fun aWindowHasItsOwnTimeAndTheRestOfTheDayKeepsItsOwn() {
+        // Sick day from 09:00 to 12:00 with 1 hour; the usual day has 2 hours.
+        val p = policy.planned(plan("w", "sick", start = 9 * 60, end = 12 * 60))
+        val inside = p.active(at(10), zone)
+        assertEquals("w", inside.window)
+        // 1 h used before the window doesn't count in it.
+        val s = DayState(day = today, usedSec = 3600)
+        assertEquals(3600, evaluate(p, s, at(10), zone).leftSec)
+        // 1 h used in the window: it locks there, and the day still has its own hour left after.
+        val s2 = s.copy(usedSec = 7200, windowSec = mapOf("w" to 3600))
+        assertEquals(Reason.LIMIT, evaluate(p, s2, at(11), zone).reason)
+        assertEquals(Reason.OPEN, evaluate(p, s2, at(12), zone).reason)
+        assertEquals(3600, evaluate(p, s2, at(12), zone).leftSec)
+        assertEquals(at(12), inside.on!!.until)
+        // Outside the window the usual hours and apps.
+        assertEquals("", p.active(at(12), zone).window)
+        assertNull(p.active(at(12), zone).on)
+    }
+
+    @Test fun windowBeatsWholeDayBeatsTheWeekAndAKidsOwnPlanBeatsOneForAll() {
+        val p = policy.planned(plan("d", "school"), plan("w", "sick", start = 9 * 60, end = 12 * 60))
+        assertEquals("sick", p.active(at(10), zone).on!!.routine.id)
+        assertEquals("school", p.active(at(13), zone).on!!.routine.id)
+        val forAll = plan("a", "sick", made = 5)
+        val own = plan("o", "school", kids = listOf("k"), made = 1)
+        assertEquals("o", dev.darkv.fedorafamily.model.pickPlan(listOf(forAll, own))!!.id)
+        assertEquals("n", dev.darkv.fedorafamily.model.pickPlan(listOf(plan("old", "sick", made = 1), plan("n", "school", made = 2)))!!.id)
+    }
+
+    @Test fun aRoutinesAppRulesWinAndOnlyTheseAppsBlocksTheRest() {
+        val base = policy.copy(rules = mapOf("game" to AppRule(), "phone" to AppRule(AppMode.ALWAYS), "learn" to AppRule(AppMode.BLOCKED)))
+        val p = base.planned(plan("p", "sick")).active(at(10), zone)
+        assertEquals(AppMode.BLOCKED, p.ruleFor("game").mode)
+        assertEquals(AppMode.ALWAYS, p.ruleFor("phone").mode)
+        assertEquals(AppMode.ALLOWED, p.ruleFor("learn").mode)
+        // Applying it again changes nothing.
+        assertEquals(p, p.active(at(10), zone))
+        val school2 = school.copy(apps = mapOf("game" to AppRule(AppMode.BLOCKED)))
+        val q = base.copy(routines = listOf(school2), plans = listOf(plan("p", "school"))).active(at(16), zone)
+        assertEquals(AppMode.BLOCKED, q.ruleFor("game").mode)
+        assertEquals(AppMode.ALWAYS, q.ruleFor("phone").mode)
+    }
+
+    @Test fun routinesAndPlansAreSavedCheckedAndSentToTheirKids() {
+        var f = Family(name = "F", kids = listOf(Kid("k", "Sam"), Kid("j", "Jo")))
+        f = f.at(Mutation.SetRoutine(school.copy(id = "")), 1)
+        val id = f.routines.single().id
+        assertEquals("School", f.routines.single().name)
+        assertEquals(f, f.at(Mutation.SetRoutine(school.copy(id = "", name = " ")), 2))
+        val now = java.time.LocalDate.now()
+        f = f.at(Mutation.SetPlan(plan("", id, now.toString(), now.plusDays(2).toString(), kids = listOf("k", "gone"))), 3)
+        assertEquals(listOf("k"), f.plans.single().kids)
+        // A plan that ends before it starts, or a window that ends before it starts, isn't saved.
+        assertEquals(f, f.at(Mutation.SetPlan(plan("", id, "2026-12-09", "2026-12-08")), 4))
+        assertEquals(f, f.at(Mutation.SetPlan(plan("", id, start = 600, end = 500)), 5))
+        assertEquals(f, f.at(Mutation.SetPlan(plan("", "nope")), 6))
+        assertEquals(1, f.policyFor(f.kid("k")!!).plans.size)
+        assertEquals(listOf(id), f.policyFor(f.kid("k")!!).routines.map { it.id })
+        assertTrue(f.policyFor(f.kid("j")!!).plans.isEmpty())
+        // Removing a routine removes its plans.
+        f = f.at(Mutation.RemoveRoutine(id), 7)
+        assertTrue(f.routines.isEmpty() && f.plans.isEmpty())
+    }
+
+    @Test fun anOlderKidsDeviceSkipsTheCalendar() {
+        val p = policy.planned(plan("p", "school"))
+        val text = dev.darkv.fedorafamily.net.json.encodeToString(KidPolicy.serializer(), p.active(at(10), zone))
+        // What only the device works out isn't sent.
+        assertFalse(text.contains("resolved") || text.contains("\"on\""))
+        val old = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        assertEquals(p.days, old.decodeFromString(KidPolicy.serializer(), dev.darkv.fedorafamily.net.json.encodeToString(KidPolicy.serializer(), p)).days)
     }
 }

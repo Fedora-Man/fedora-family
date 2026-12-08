@@ -104,6 +104,8 @@ data class KidStatus(
     val codeUntil: Long = 0,
     /** Family home was the home screen and isn't any more (another launcher was made the default); not on a device owner. */
     val homeLost: Boolean = false,
+    /** See [DayState.windowSec]. */
+    val windowSec: Map<String, Int> = emptyMap(),
 )
 
 @Serializable
@@ -255,8 +257,12 @@ data class Family(
     val chores: List<Chore> = emptyList(),
     /** The admin lets the hubs update every kid's Family Kids by themselves when a new release is out. */
     val autoUpdate: Boolean = false,
+    /** Named days, such as School or Sick day, and the dates they are on: see [Routine] and [Plan]. */
+    val routines: List<Routine> = emptyList(),
+    val plans: List<Plan> = emptyList(),
 ) {
     fun kid(id: String) = kids.firstOrNull { it.id == id }
+    fun routine(id: String) = routines.firstOrNull { it.id == id }
 }
 
 /** Everything a kid's device needs to enforce the rules on its own, also while the hub is out of reach. */
@@ -301,6 +307,13 @@ data class KidPolicy(
     val askOffUntil: Long = 0,
     /** See [Kid.ring]. */
     val ring: Ring? = null,
+    /** The routines this kid's plans use, and the plans: see [active]. */
+    val routines: List<Routine> = emptyList(),
+    val plans: List<Plan> = emptyList(),
+    /** Set by [active] only: the calendar is applied, the window plan being counted, and the routine on. */
+    @kotlinx.serialization.Transient val resolved: Boolean = false,
+    @kotlinx.serialization.Transient val window: String = "",
+    @kotlinx.serialization.Transient val on: ActiveRoutine? = null,
 )
 
 /** A kid device's own count for one day. */
@@ -308,6 +321,8 @@ data class KidPolicy(
 data class DayState(
     val day: String = "",
     val usedSec: Int = 0,
+    /** Of [usedSec], what was used in each window plan, by plan id: a window's time is its own. */
+    val windowSec: Map<String, Int> = emptyMap(),
     val appSec: Map<String, Int> = emptyMap(),
     val bonusMin: Int = 0,
     val appBonus: Map<String, Int> = emptyMap(),

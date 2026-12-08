@@ -47,6 +47,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.darkv.fedorafamily.model.policyFor
+import dev.darkv.fedorafamily.model.DayState
+import dev.darkv.fedorafamily.model.dayUsed
+import dev.darkv.fedorafamily.model.active
 import dev.darkv.fedorafamily.model.kidDay
 import dev.darkv.fedorafamily.model.AppMode
 import dev.darkv.fedorafamily.model.AppRule
@@ -102,6 +106,7 @@ fun ManagerApp(c: Controller) {
                         kid != null -> KidPage(c, f, kid, note) { page = "" }
                         page == "apps" -> FamilyAppsPage(c, f) { page = "" }
                         page == "time" -> FamilyTimePage(c, f) { page = "" }
+                        page == "routines" -> RoutinesPage(c, f) { page = "" }
                         page == "chores" -> ChoresPage(c, f) { page = "" }
                         page == "family" -> FamilyPage(c, f) { page = "" }
                         else -> Home(c, f, link, note) { page = it }
@@ -189,9 +194,10 @@ fun openFor(kid: Kid, now: Long): OpenFor? {
 
 fun statusLine(f: Family, kid: Kid): String {
     val s = kid.status ?: return if (kid.online) "Connected" else "Hasn't connected yet"
-    val today = kidDay(f.daysFor(kid), System.currentTimeMillis()).date
-    val used = if (s.day == today.toString()) s.usedSec else 0
-    val limit = f.daysFor(kid).getOrNull(dayIndex(today))?.limitMin ?: -1
+    val p = f.policyFor(kid).active(System.currentTimeMillis())
+    val today = kidDay(p.days, System.currentTimeMillis()).date
+    val used = if (s.day == today.toString()) dayUsed(p, DayState(usedSec = s.usedSec, windowSec = s.windowSec)) else 0
+    val limit = p.days.getOrNull(dayIndex(today))?.limitMin ?: -1
     val usedText = (if (kid.guest.on) "Guest used " else "Used ") + duration(used) + if (limit >= 0) " of ${minutesText(limit + s.bonusMin)}" else " today"
     val now = System.currentTimeMillis()
     val open = openFor(kid, now)
@@ -363,6 +369,15 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
         item { SectionTitle("Rules for all kids") }
         item { AllKids("Apps for all kids", "Which apps every kid can use, unless a kid has their own rule.") { open("apps") } }
         item { AllKids("Time for all kids", "Hours, daily time and breaks, unless a kid has their own.") { open("time") } }
+        item {
+            val today = LocalDate.now().toString()
+            val next = f.plans.filter { it.to >= today }.minByOrNull { it.from }
+            AllKids(
+                "Routines and calendar",
+                if (next == null) "School days, holidays, a sick day: other hours and apps on the dates you pick."
+                else "Next: ${f.routine(next.routine)?.title ?: "a routine"}, ${planKids(f, next)}, ${datesText(next)}",
+            ) { open("routines") }
+        }
         item {
             AllKids(
                 "Tasks to earn time",
