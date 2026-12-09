@@ -25,6 +25,8 @@ import dev.darkv.fedorafamily.net.MODE_INVITE
 import dev.darkv.fedorafamily.net.MODE_JOIN
 import dev.darkv.fedorafamily.net.MODE_PAIR
 import dev.darkv.fedorafamily.net.isHomeAddress
+import dev.darkv.fedorafamily.net.checkKnock
+import dev.darkv.fedorafamily.net.wsServe
 import dev.darkv.fedorafamily.net.Msg
 import dev.darkv.fedorafamily.net.PeerKid
 import dev.darkv.fedorafamily.net.ROLE_KID
@@ -365,6 +367,52 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
         return emptyList()
     }
 
+    /** Every secret the device [id] may prove itself with: a kid's device, one asking to join, a removed one or a copy. */
+    protected fun secretsOf(id: String, f: Family = state): List<ByteArray> {
+        if (id.isEmpty() || id == selfId) return emptyList()
+        val kid = f.kid(id)
+        return listOfNotNull(
+            kid?.secret, kid?.nextSecret?.takeIf { it.isNotEmpty() }, f.requests.firstOrNull { it.id == id }?.secret,
+            f.removed.firstOrNull { it.id == id }?.secret,
+        ).map(::unb64) + if (knowsReplica(id)) replicaSecrets(id) else emptyList()
+    }
+
+    // ---- The internet port
+
+    @Volatile private var internetSocket: ServerSocket? = null
+    /** Whether the port for the internet is open. */
+    val internetOpen get() = internetSocket != null
+
+    /**
+     * Opens [port] for devices out of the home, through a proxy: a WebSocket per device, after a knock only the
+     * family's devices can make (see Ws.kt). Then the usual handshake, which takes known devices only.
+     */
+    @Synchronized
+    protected fun openInternet(port: Int): Boolean {
+        if (internetSocket != null) return true
+        val s = try { ServerSocket(port) } catch (e: Exception) {
+            host.log("Couldn't open port $port for the internet: ${e.message}")
+            return false
+        }
+        internetSocket = s
+        thread("hub-internet") {
+            while (!s.isClosed) {
+                val c = try { s.accept() } catch (_: Exception) { break }
+                c.tcpNoDelay = true
+                thread("hub-internet-client") {
+                    wsServe(c) { k -> checkKnock(k, System.currentTimeMillis()) { id -> secretsOf(id) } }?.let(::serve)
+                }
+            }
+        }
+        return true
+    }
+
+    @Synchronized
+    protected fun closeInternet() {
+        try { internetSocket?.close() } catch (_: Exception) {}
+        internetSocket = null
+    }
+
     /** A new home hub being paired with the admin's device. Only the home hub takes these. */
     protected open fun pair(hs: HubHandshake, link: Link) = hs.refuse("mode")
 
@@ -375,8 +423,9 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
             val f = state
             val now = System.currentTimeMillis()
             val me = selfId
-            // New devices and hubs join on the home network only: from the internet, only known devices get in.
-            if (hs.hello.mode != MODE_AUTH && !isHomeAddress(link.remoteHost)) return hs.refuse("lan")
+            // New devices and hubs join on the home network only: from the internet, only known devices get in. A link
+            // through the internet port counts as the internet even when the proxy in front of it is at home.
+            if (hs.hello.mode != MODE_AUTH && (link.remote || !isHomeAddress(link.remoteHost))) return hs.refuse("lan")
             when (hs.hello.mode) {
                 MODE_INVITE -> {
                     // The admin's invite, taken by the admin's device or the home hub. There is one other parent at most.
@@ -404,10 +453,8 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
                     if (id == me) return hs.refuse("self")
                     val kid = f.kid(id)
                     val request = f.requests.firstOrNull { it.id == id }
-                    val removed = f.removed.firstOrNull { it.id == id }
                     val isPeer = knowsReplica(id)
-                    val secrets = listOfNotNull(kid?.secret, kid?.nextSecret?.takeIf { it.isNotEmpty() }, request?.secret, removed?.secret)
-                        .map(::unb64) + if (isPeer) replicaSecrets(id) else emptyList()
+                    val secrets = secretsOf(id, f)
                     if (secrets.isEmpty()) return hs.refuse("unknown")
                     val secret = secrets.firstOrNull { hs.proves(it) } ?: return hs.refuse("auth")
                     when {

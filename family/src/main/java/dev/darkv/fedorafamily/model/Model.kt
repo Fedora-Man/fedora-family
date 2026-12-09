@@ -220,7 +220,11 @@ data class Parent(val id: String, val name: String, val device: String = "", val
  * device is kept on the two devices only, never in the family.
  */
 @Serializable
-data class HomeHub(val id: String, val name: String = "Home hub", val addresses: List<String> = emptyList(), val online: Boolean = false)
+data class HomeHub(
+    val id: String, val name: String = "Home hub", val addresses: List<String> = emptyList(), val online: Boolean = false,
+    /** Its address on the internet, such as wss://family.example.com, through a proxy: "" while it has none. */
+    val url: String = "",
+)
 
 @Serializable
 data class Invite(val code: String, val name: String, val expires: Long, val failures: Int = 0)
@@ -291,6 +295,8 @@ data class KidPolicy(
     val groups: Map<String, AppGroup> = emptyMap(),
     /** The home hub's addresses: the device tries them before anything else. */
     val homes: List<String> = emptyList(),
+    /** The home hub's internet address, for when none of [homes] answers. "" when it has none. */
+    val homeUrl: String = "",
     val allowOffline: Boolean = false,
     val offlineUntil: Long = 0,
     val offlineGraceMin: Int = DEFAULT_OFFLINE_GRACE_MIN,

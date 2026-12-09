@@ -15,5 +15,9 @@ services:
       TZ: Etc/UTC       # your time zone, such as Europe/London
       # When the NAS has several addresses, the one(s) to announce on, comma-separated:
       # HUB_ADDRESS: 192.168.1.10
+      # To reach the hub away from home with the proxy built into it: your name on the internet. Forward port 443 on the
+      # router to this computer. See "Reaching it away from home" in the home hub guide.
+      # PUBLIC_DOMAIN: family.example.com
+      # HTTPS_PORT: 443
     volumes:
       - ./data:/data

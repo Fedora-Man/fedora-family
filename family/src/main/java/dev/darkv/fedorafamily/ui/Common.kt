@@ -16,7 +16,7 @@ import dev.darkv.fedorafamily.net.HubClient
 fun connText(c: Conn, hub: String = "the admin's device") = when (c) {
     is Conn.Idle -> ""
     is Conn.Searching -> c.note.ifEmpty { "Looking for $hub…" }
-    is Conn.Online -> "Connected over ${c.via}"
+    is Conn.Online -> if (c.via == "Internet") "Connected over the internet" else "Connected over ${c.via}"
     is Conn.Waiting -> "Waiting for approval"
     is Conn.Failed -> c.text
 }

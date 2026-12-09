@@ -6,6 +6,7 @@ import dev.darkv.fedorafamily.hub.HubHost
 import dev.darkv.fedorafamily.hub.HubRole
 import dev.darkv.fedorafamily.model.Family
 import dev.darkv.fedorafamily.net.DEFAULT_PORT
+import dev.darkv.fedorafamily.net.WS_PORT
 import dev.darkv.fedorafamily.net.HubHandshake
 import dev.darkv.fedorafamily.net.Link
 import dev.darkv.fedorafamily.net.ROLE_PARENT
@@ -37,7 +38,7 @@ data class HomeConfig(
  * It starts out unpaired and shows a code. The admin types its address and the code into Family Parents, which pairs
  * the two and sends it the family. It takes the other parent in with the admin's invite, like the admin's device does.
  */
-class HomeHub(host: HubHost, port: Int = DEFAULT_PORT) : Hub(host, HubRole.HOME, port) {
+class HomeHub(host: HubHost, port: Int = DEFAULT_PORT, private val internetPort: Int = WS_PORT) : Hub(host, HubRole.HOME, port) {
     private val file = JsonFile(File(host.dir, "home.json"), HomeConfig.serializer()) { HomeConfig() }
     @Volatile var config = file.load()
         private set
@@ -89,14 +90,39 @@ class HomeHub(host: HubHost, port: Int = DEFAULT_PORT) : Hub(host, HubRole.HOME,
         runPeer(Session(link, hs.hello.id))
     }
 
+    override fun start() {
+        super.start()
+        internet()
+    }
+
+    /** The family's internet address for this hub, "" while the admin hasn't set one. */
+    val url get() = state.home?.takeIf { it.id == selfId }?.url.orEmpty()
+
+    /**
+     * The port for the internet is open only while the admin has given this hub an internet address in Family
+     * Parents: a hub without one works as before 0.24.0.
+     */
+    private fun internet() {
+        val want = paired && url.isNotEmpty()
+        if (want == internetOpen) return
+        if (want) {
+            if (openInternet(internetPort)) host.log("Open to the family's devices on the internet at $url (port $internetPort)")
+        } else {
+            closeInternet()
+            host.log("Closed to the internet")
+        }
+    }
+
     override fun changed(before: Family, now: Family) {
         if (before.name != now.name || before.kids.size != now.kids.size || before.parents.size != now.parents.size)
             host.log("Family \"${now.name}\": ${now.kids.size} kids, ${1 + now.parents.size} parents")
+        internet()
     }
 
     /** Removed from the family: a new identity, and a new code to pair with again. */
     override fun forgotten() {
         save(HomeConfig(code = newInviteCode()))
+        internet()
         host.log("Removed from the family. Pair again with the code ${config.code}")
     }
 }

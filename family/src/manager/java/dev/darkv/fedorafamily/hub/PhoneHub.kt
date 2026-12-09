@@ -82,6 +82,7 @@ class PhoneHub(ctx: Context, adminApp: Boolean, onAttention: (String, String) ->
         preferred = { state.home?.addresses.orEmpty() },
         bluetooth = false,
         accept = { j -> state.home == null || j.hub == state.home?.id },
+        internet = { state.home?.url.orEmpty() },
     )
 
     val homeOnline get() = state.home?.let { isConnected(it.id) } == true

@@ -41,6 +41,7 @@ sealed class Conn {
  * [preferred] address answers again, and moves back to it.
  * While [enabled] is false it doesn't look, for when the other side has connected to this device already.
  * [accept] can turn down a hub that answered, by its id: for a connection meant for one hub in particular.
+ * [internet] is the home hub's internet address, tried last, once this device is in the family: see Ws.kt.
  */
 class HubClient(
     private val ctx: Context,
@@ -53,6 +54,7 @@ class HubClient(
     private val preferred: () -> List<String> = { emptyList() },
     private val bluetooth: Boolean = true,
     private val accept: (Joined) -> Boolean = { true },
+    private val internet: () -> String = { "" },
 ) {
     private val file = JsonFile(File(ctx.filesDir, fileName), ClientConfig.serializer()) { ClientConfig() }
     val config = MutableStateFlow(file.load())
@@ -74,6 +76,8 @@ class HubClient(
     private var attempts = 0
     /** When the hub was last heard from on [link]. The hub pings every 15 seconds. */
     @Volatile private var heard = 0L
+    /** How far the hub's clock was ahead of this device's when last connected, for the knock. */
+    @Volatile private var hubAhead = 0L
 
     val joined get() = config.value.state == "joined"
 
@@ -117,7 +121,7 @@ class HubClient(
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = poke()
                 override fun onLost(network: Network) {
-                    if (link?.via == "Wi-Fi") link?.close()
+                    if (link?.via == "Wi-Fi" || link?.remote == true) link?.close()
                 }
                 override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
                     val l = link ?: return
@@ -134,6 +138,7 @@ class HubClient(
      * one of its [preferred] addresses, and that address is on a home network.
      */
     fun atHome(): Boolean {
+        if (link?.remote == true) return false
         val h = link?.remoteHost ?: return false
         return isHomeAddress(h) && preferred().mapNotNull(::parseAddress).any { it.first == h }
     }
@@ -202,10 +207,13 @@ class HubClient(
         for ((h, p) in discoverHubs(ctx)) {
             at(h to p)?.let { yield(it to { cfg: ClientConfig -> cfg.copy(lastHost = h, lastPort = p) }) }
         }
-        if (!bluetooth) return@sequence
         // Paired devices that aren't a hub take seconds each to fail, so go through all of them only now and then.
-        for ((l, address) in bluetoothLinks(ctx, c.bluetooth, tryAll = c.bluetooth.isEmpty() || attempts % 6 == 0))
+        if (bluetooth) for ((l, address) in bluetoothLinks(ctx, c.bluetooth, tryAll = c.bluetooth.isEmpty() || attempts % 6 == 0))
             yield(l to { cfg: ClientConfig -> cfg.copy(bluetooth = address) })
+        // Last, the home hub over the internet, for a device the family knows already: joining is on the home network.
+        val url = internet()
+        if (url.isNotEmpty() && c.state == "joined" && c.secret.isNotEmpty())
+            wsLink(url, c.id, unb64(c.secret), System.currentTimeMillis() + hubAhead)?.let { yield(it to keep) }
     }
 
     private fun loop() {
@@ -247,6 +255,7 @@ class HubClient(
                             heard = System.currentTimeMillis()
                             hubId = j.hub
                             hubTime = j.time
+                            if (j.time > 0) hubAhead = j.time - System.currentTimeMillis()
                             link = l
                             conn.value = Conn.Online(l.via)
                             onOnline(l)

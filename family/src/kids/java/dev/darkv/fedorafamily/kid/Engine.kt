@@ -146,7 +146,10 @@ class Engine private constructor(private val ctx: Context) {
     val blockedNow = MutableStateFlow<Set<String>>(emptySet())
 
     /** To the home hub first, as its rules say where it is, and to a parent's device while it is out of reach. */
-    val client = HubClient(ctx, ::onOnline, ::onFrame, ::onRemoved, preferred = { data.value.policy?.homes.orEmpty() })
+    val client = HubClient(
+        ctx, ::onOnline, ::onFrame, ::onRemoved, preferred = { data.value.policy?.homes.orEmpty() },
+        internet = { data.value.policy?.homeUrl.orEmpty() },
+    )
 
     private val power = ctx.getSystemService(PowerManager::class.java)
     private val keyguard = ctx.getSystemService(KeyguardManager::class.java)

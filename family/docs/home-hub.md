@@ -110,8 +110,57 @@ A kid's device moves to the hub within a minute or so of hearing about it. While
 
 ## Reaching it away from home
 
-At home, the devices find the hub by themselves. To reach it from a parent's phone while you are out, you need a way
-into your home network, such as **Tailscale** (or another VPN, or WireGuard on your router):
+At home, the devices find the hub by themselves. From version 0.24.0 the kids' tablets and the parents' phones can
+also reach it over the internet, at an address such as `wss://family.example.com`. Then rules, time requests and
+**Lock now** keep working while a kid is at school or a parent is at work. It is off until the admin turns it on.
+
+Only devices that are already in the family get in this way. Before the hub answers at all, a device has to show a
+signature made with its own secret; everything else, such as a scanner on the internet, gets a plain "404 Not Found".
+Joining the family, inviting the other parent and pairing a hub still work **on the home Wi-Fi only**.
+
+You need a name for your home on the internet (a domain, or a free dynamic DNS name such as one from DuckDNS)
+pointing at your home's internet address. Then pick one of the following:
+
+### With the proxy built into the hub
+
+Best if you don't run a reverse proxy already. The hub's image has [Caddy](https://caddyserver.com) in it, which gets
+a free certificate from Let's Encrypt by itself.
+
+1. In `compose.yml` (or `zimaos.yml`), under `environment:`, add your name and run `sudo docker compose up -d`:
+
+   ```yaml
+         PUBLIC_DOMAIN: family.example.com
+   ```
+
+2. On your router, forward port **443** (TCP) to the hub's computer. If something on that computer uses port 443
+   already, set `HTTPS_PORT: 47643` as well and forward the router's port 443 to port 47643 instead.
+3. Wait a minute for the certificate, then check the status page: it shows the address to use.
+
+### With your own proxy
+
+If you already run Caddy, Nginx Proxy Manager, Traefik or Cloudflare Tunnel, send the name to the hub's port
+**47617** with WebSockets on. For example, in a Caddyfile:
+
+```
+family.example.com {
+	reverse_proxy 192.168.1.10:47617
+}
+```
+
+In Nginx Proxy Manager, add a proxy host for the name to the hub's address and port 47617, tick **Websockets
+Support**, and get an SSL certificate for it. With Cloudflare Tunnel, add a public hostname for the service
+`http://192.168.1.10:47617`.
+
+### Then, in Family Parents
+
+On the admin's phone open **Parents and home hub**, tap **Away from home**, type `wss://` and your name, and tap
+**Save**. Every device in the family learns the address at its next connection, and uses it when nothing at home
+answers; back home, it moves to the home network again within a minute. The chip on the home screen then says
+**Connected over the internet**. To turn it off, empty the address and tap **Turn off**: the hub closes its port.
+
+### Or with a VPN
+
+Without a public name, a VPN into your home network such as **Tailscale** works for the parents' phones:
 
 1. Install Tailscale on the hub's computer (or on your router) and on the parents' phones.
 2. In Family Parents open **Parents and home hub**, tap **Addresses**, and add the hub's Tailscale address after the
@@ -119,8 +168,7 @@ into your home network, such as **Tailscale** (or another VPN, or WireGuard on y
 
 <p><img src="home-hub/addresses.webp" width="300" alt="The Home hub addresses dialog"></p>
 
-Kids' tablets don't need Tailscale: they reach the hub at home, and away from home they use a parent's phone nearby
-(over Wi-Fi or [Bluetooth](bluetooth.md)).
+Kids' tablets away from home then use a parent's phone nearby (over Wi-Fi or [Bluetooth](bluetooth.md)).
 
 ## Updating
 
@@ -159,6 +207,11 @@ works, and the devices then use that address. If the computer has several networ
 
 **Pairing says the code is wrong.** The code changes when the hub is removed from a family. Reload the status page
 and use the code it shows now.
+
+**Away from home doesn't connect.** Open `https://` and your name in a browser: "404 Not Found" from the hub
+means the way in works, and the problem is on the device (check its clock: it may be no more than 15 minutes off).
+A browser error about the certificate or no answer at all means the router's port forwarding or the proxy isn't
+right. With the built-in proxy, the hub's log shows Caddy's errors, starting with `Proxy:`.
 
 **Times are off by some hours.** Set `TZ` in `compose.yml` to your time zone and run `sudo docker compose up -d`
 again.

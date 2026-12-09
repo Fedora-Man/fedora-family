@@ -346,6 +346,23 @@ class FamilyTest {
         assertEquals(listOf("192.168.1.10"), by("a", Mutation.SetHome("h", "Home", listOf(" 192.168.1.10 ", ""))).home!!.addresses)
     }
 
+    @Test fun theHomeHubsInternetAddressIsOptionalAndKeptByOldStyleChanges() {
+        val f = Family(name = "F", adminId = "a", home = dev.darkv.fedorafamily.model.HomeHub("h"), kids = listOf(dev.darkv.fedorafamily.model.Kid("k", "Sam")))
+        fun Family.by(who: String, m: Mutation) = applyOp(dev.darkv.fedorafamily.model.Op(who, 1, 1, "2026-12-09", "x", m))
+        // None until the admin sets one, and the kid's rules say so.
+        assertEquals("", f.home!!.url)
+        assertEquals("", f.policyFor(f.kids[0]).homeUrl)
+        val on = f.by("a", Mutation.SetHome("h", "Home", listOf("192.168.1.10"), url = " family.example.com/ "))
+        assertEquals("wss://family.example.com", on.home!!.url)
+        assertEquals("wss://family.example.com", on.policyFor(on.kids[0]).homeUrl)
+        // Changing the addresses without a url keeps it; a parent who isn't the admin can't set it; "" turns it off.
+        assertEquals("wss://family.example.com", on.by("a", Mutation.SetHome("h", "Home", listOf("10.0.0.2"))).home!!.url)
+        assertEquals(f, f.by("p", Mutation.SetHome("h", "Home", emptyList(), url = "wss://evil.example.com")))
+        assertEquals("", on.by("a", Mutation.SetHome("h", "Home", emptyList(), url = "")).home!!.url)
+        // Not a wss:// address: none.
+        assertEquals("", f.by("a", Mutation.SetHome("h", "Home", emptyList(), url = "http://x.example.com")).home!!.url)
+    }
+
     @Test fun aDeviceMustStayConnectedUnlessAParentAllowsIt() {
         val now = 1_000_000_000L
         var f = Family(name = "F", kids = listOf(dev.darkv.fedorafamily.model.Kid("k", "Sam")))

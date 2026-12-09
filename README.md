@@ -251,8 +251,11 @@ the hub's address on the devices.
 To build the image yourself instead: `family/server/dist.sh` puts the program, the `Dockerfile` and `compose.yml`
 in `family/server/build/dist`; add `build: .` to the compose file and run `sudo docker compose up -d --build`.
 
-To reach the hub from a parent's phone away from home, add its Tailscale (or other VPN) address under
-**Addresses** after the home one. **Remove the home hub** makes it forget the family.
+To reach the hub away from home, give it an internet address such as `wss://family.example.com` under **Away from
+home**: kids' tablets and parents' phones then reach it from anywhere, through your own reverse proxy or the one built
+into the hub (`PUBLIC_DOMAIN`). Only devices already in the family get in; joining stays on the home Wi-Fi. See
+[Reaching it away from home](family/docs/home-hub.md#reaching-it-away-from-home). A VPN address such as Tailscale's under
+**Addresses** works too, for the parents' phones. **Remove the home hub** makes it forget the family.
 
 ## Device owner: the strongest protection
 
@@ -298,7 +301,7 @@ Bluetooth. Nothing is sent anywhere else.
 Yes. A kid's device keeps its rules and applies them by itself: hours, screen time, breaks and blocked apps all keep
 working. What needs a connection is your changes reaching it. Because a lock you send would otherwise never arrive, a
 device that can't reach the family locks itself after 10 minutes (you can change that, or allow it offline for a
-trip, under the kid's **Settings**). With a home hub and a VPN such as Tailscale, you can reach it from anywhere.
+trip, under the kid's **Settings**). With a home hub that has an internet address (**Away from home**), it stays in reach anywhere it has internet.
 
 ### Does it work without Wi-Fi?
 

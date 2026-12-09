@@ -1,5 +1,8 @@
 package dev.darkv.fedorafamily.manage
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import dev.darkv.fedorafamily.net.cleanHubUrl
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -542,6 +545,7 @@ private fun HomeHubPanel(c: Controller, f: Family) {
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var away by remember { mutableStateOf(false) }
     val h = f.home
     Panel {
         if (h == null) {
@@ -561,7 +565,11 @@ private fun HomeHubPanel(c: Controller, f: Family) {
                 }
                 if (c.admin) TextButton({ editing = true }) { Text("Addresses") }
             }
-            if (c.admin) TextButton({ removing = true }) { Text("Remove the home hub", color = Warn) }
+            Dim(if (h.url.isEmpty()) "Away from home: off. Devices reach it on the home network only." else "Away from home: ${h.url}")
+            if (c.admin) Row {
+                TextButton({ away = true }) { Text("Away from home") }
+                TextButton({ removing = true }) { Text("Remove the home hub", color = Warn) }
+            }
         }
     }
     if (adding) {
@@ -605,6 +613,33 @@ private fun HomeHubPanel(c: Controller, f: Family) {
                 }) { Text("Save") }
             },
             dismissButton = { TextButton({ editing = false }) { Text("Cancel") } },
+        )
+    }
+    if (away && h != null) {
+        var url by remember { mutableStateOf(h.url) }
+        val clean = cleanHubUrl(url)
+        AlertDialog(
+            onDismissRequest = { away = false },
+            title = { Text("Away from home") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Kids' devices and parents' phones can reach the home hub over the internet, so rules, requests and time keep flowing when they're out.")
+                    Dim("Put the hub behind your own proxy (such as Caddy, Nginx Proxy Manager or Cloudflare Tunnel), sending WebSockets to the hub's port 47617. Or set PUBLIC_DOMAIN for the hub, and forward port 443 on the router to it: the hub then gets its own certificate. See the home hub guide.")
+                    Dim("Only devices already in the family get in this way, after a check made with their own secret. Joining and pairing stay on the home Wi-Fi.")
+                    OutlinedTextField(
+                        url, { url = it.trim() }, label = { Text("Address, such as wss://family.example.com") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                        isError = url.isNotEmpty() && clean.isEmpty(),
+                        supportingText = { if (url.isNotEmpty() && clean.isEmpty()) Text("Type a wss:// address") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton({ c.send(Mutation.SetHome(h.id, h.name, h.addresses, url = clean)); away = false }, enabled = url.isEmpty() || clean.isNotEmpty()) {
+                    Text(if (url.isEmpty() && h.url.isNotEmpty()) "Turn off" else "Save")
+                }
+            },
+            dismissButton = { TextButton({ away = false }) { Text("Cancel") } },
         )
     }
     if (removing && h != null) AlertDialog(

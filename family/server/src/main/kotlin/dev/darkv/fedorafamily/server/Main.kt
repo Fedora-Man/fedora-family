@@ -5,6 +5,7 @@ import dev.darkv.fedorafamily.hub.HubHost
 import dev.darkv.fedorafamily.net.DEFAULT_PORT
 import dev.darkv.fedorafamily.net.SERVICE_NAME
 import dev.darkv.fedorafamily.net.SERVICE_TYPE
+import dev.darkv.fedorafamily.net.WS_PORT
 import dev.darkv.fedorafamily.net.isHomeAddress
 import java.io.File
 import java.net.InetAddress
@@ -41,18 +42,23 @@ fun main() {
     val dir = File(env["DATA_DIR"] ?: "/data").apply { mkdirs() }
     val port = env["PORT"]?.toIntOrNull() ?: DEFAULT_PORT
     val webPort = env["WEB_PORT"]?.toIntOrNull() ?: (port + 1)
+    // The family's devices away from home come in here, through a proxy, once the admin sets an internet address.
+    val internetPort = env["INTERNET_PORT"]?.toIntOrNull() ?: WS_PORT
+    // With a domain, the Caddy in this image is that proxy: it gets the certificate and passes devices on.
+    val domain = env["PUBLIC_DOMAIN"].orEmpty().trim().lowercase().removePrefix("https://").removePrefix("wss://").trimEnd('/')
     // HUB_ADDRESS picks the address(es) to announce on, comma-separated, when the machine has several.
     val fixed = env["HUB_ADDRESS"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
     lateinit var hub: HomeHub
     val host = ServerHost(dir) { fixed.ifEmpty { hub.addresses() } }
-    hub = HomeHub(host, port)
+    hub = HomeHub(host, port, internetPort)
     hub.start()
     while (hub.port.value == 0) Thread.sleep(50)
     val where = fixed.ifEmpty { hub.addresses() }.joinToString(" or ") { "$it:${hub.port.value}" }
     host.log("Fedora Family home hub $VERSION at $where")
     if (!hub.paired) host.log("Not paired yet. In Family Parents open Parents and home hub, tap Add a home hub, then type this address and the code ${hub.code}")
     else host.log("Paired. Family: ${hub.familyNow()?.name ?: "(waiting for the admin's device)"}")
-    status(hub, webPort)
+    if (domain.isNotEmpty()) caddy(host, dir, domain, internetPort, env["HTTPS_PORT"]?.toIntOrNull() ?: 443)
+    status(hub, webPort, domain)
     Thread.currentThread().join()
 }
 
@@ -60,7 +66,7 @@ fun main() {
 val VERSION: String = HomeHub::class.java.`package`?.implementationVersion ?: "unknown"
 
 /** A small page for the NAS's dashboard: the code to pair with, or how the family is doing. No names or rules. */
-private fun status(hub: HomeHub, port: Int) {
+private fun status(hub: HomeHub, port: Int, domain: String) {
     val server = try { HttpServer.create(InetSocketAddress(port), 0) } catch (_: Exception) { return }
     server.createContext("/") { x ->
         // The pairing code is on this page: the home network only.
@@ -88,6 +94,11 @@ private fun status(hub: HomeHub, port: Int) {
                 val parentsOn = (listOf(f.adminId) + f.parents.map { it.id }).count { hub.isConnected(it) }
                 append("<p>Family hub is on.</p><p>Kids' devices connected: $kidsOn of ${f.kids.size}<br>")
                 append("Parents' devices connected: $parentsOn of ${1 + f.parents.size}</p>")
+                when {
+                    hub.url.isNotEmpty() && hub.internetOpen -> append("<p>Away from home, the family's devices reach it at <b>${esc(hub.url)}</b>.</p>")
+                    hub.url.isNotEmpty() -> append("<p>Its internet address is <b>${esc(hub.url)}</b>, but its port for the internet couldn't open. See the hub's log.</p>")
+                    domain.isNotEmpty() -> append("<p>To reach it away from home, open <b>Family Parents</b>, then <b>Parents and home hub</b>, tap <b>Away from home</b>, and type <b>wss://${esc(domain)}</b>.</p>")
+                }
             }
             append("<p style='opacity:.6;font-size:14px'>Version ${VERSION}</p>")
         }.toByteArray()
@@ -96,4 +107,59 @@ private fun status(hub: HomeHub, port: Int) {
         x.responseBody.use { it.write(body) }
     }
     server.start()
+}
+
+private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+/**
+ * Runs the Caddy that comes in the hub's image as the proxy for [domain]: it gets a certificate from Let's Encrypt
+ * and passes WebSockets on to the hub's internet port. Restarted if it stops. Its certificates live in /data/caddy.
+ */
+private fun caddy(host: ServerHost, dir: File, domain: String, internetPort: Int, httpsPort: Int) {
+    if (!Regex("[a-z0-9.-]+").matches(domain) || '.' !in domain) {
+        host.log("PUBLIC_DOMAIN should be a name such as family.example.com, not \"$domain\"")
+        return
+    }
+    val home = File(dir, "caddy").apply { mkdirs() }
+    val config = File(home, "Caddyfile")
+    config.writeText(
+        """
+        {
+        	admin off
+        	http_port 47680
+        	https_port $httpsPort
+        	auto_https disable_redirects
+        	storage file_system {
+        		root ${home.absolutePath}
+        	}
+        }
+        $domain {
+        	reverse_proxy 127.0.0.1:$internetPort
+        }
+        """.trimIndent() + "\n",
+    )
+    Thread({
+        var wait = 10_000L
+        while (true) {
+            val started = System.currentTimeMillis()
+            try {
+                val p = ProcessBuilder("caddy", "run", "--config", config.absolutePath, "--adapter", "caddyfile")
+                    .redirectErrorStream(true)
+                    .apply { environment()["XDG_CONFIG_HOME"] = File(home, "config").absolutePath; environment()["XDG_DATA_HOME"] = home.absolutePath }
+                    .start()
+                host.log("Proxy for $domain started (port $httpsPort)")
+                // Caddy says a lot: pass on its errors and when it got its certificate.
+                p.inputStream.bufferedReader().forEachLine { line ->
+                    val msg = Regex("\"msg\":\"([^\"]*)\"").find(line)?.groupValues?.get(1) ?: line
+                    if ("\"level\":\"error\"" in line || "certificate obtained" in msg || "\"level\":\"fatal\"" in line) host.log("Proxy: $msg")
+                }
+                host.log("Proxy stopped (${p.waitFor()})")
+            } catch (e: Exception) {
+                host.log("The proxy couldn't start: ${e.message}. PUBLIC_DOMAIN needs the hub's image, which has Caddy in it.")
+                return@Thread
+            }
+            wait = if (System.currentTimeMillis() - started > 600_000) 10_000 else minOf(wait * 2, 600_000)
+            Thread.sleep(wait)
+        }
+    }, "caddy").apply { isDaemon = true; start() }
 }

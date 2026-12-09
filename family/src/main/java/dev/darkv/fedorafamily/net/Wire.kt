@@ -331,11 +331,15 @@ fun isHomeAddress(host: String?): Boolean {
 }
 
 /**
- * A connection to the other side, over a TCP or a Bluetooth socket. Frames are a 4-byte length and a body.
+ * A connection to the other side, over a TCP or a Bluetooth socket, or a WebSocket from the internet (see Ws.kt). Frames are a 4-byte length and a body.
  * After the handshake the body is AES-GCM with a key per direction and a counter as nonce, so a frame that is
  * changed, replayed or dropped ends the connection.
  */
-class Link(input: InputStream, output: OutputStream, private val closer: Closeable, val via: String) : Closeable {
+class Link(
+    input: InputStream, output: OutputStream, private val closer: Closeable, val via: String,
+    /** Over the internet, through the hub's public address: never counts as the home network, whatever the address. */
+    val remote: Boolean = false,
+) : Closeable {
     private val input = DataInputStream(input.buffered())
     private val output = DataOutputStream(output.buffered())
     private var sendKey: SecretKeySpec? = null

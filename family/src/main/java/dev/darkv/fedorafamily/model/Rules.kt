@@ -1,5 +1,6 @@
 package dev.darkv.fedorafamily.model
 
+import dev.darkv.fedorafamily.net.cleanHubUrl
 import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
@@ -41,6 +42,7 @@ private fun Family.kidPolicy(kid: Kid) = KidPolicy(
     wishes = kid.wishes,
     groups = groups,
     homes = home?.addresses.orEmpty(),
+    homeUrl = home?.url.orEmpty(),
     allowOffline = kid.allowOffline,
     offlineUntil = kid.offlineUntil,
     offlineGraceMin = kid.offlineGraceMin,
@@ -335,7 +337,8 @@ sealed class Mutation {
     @Serializable data class RenameKid(val kid: String, val name: String) : Mutation()
     @Serializable data class RemoveKid(val kid: String) : Mutation()
     /** The home hub joined (made by the admin's device once paired with it), or its addresses changed. */
-    @Serializable data class SetHome(val id: String, val name: String, val addresses: List<String>) : Mutation()
+    /** [url] is its internet address; null keeps the one it has, so devices before 0.24.0 don't lose it. */
+    @Serializable data class SetHome(val id: String, val name: String, val addresses: List<String>, val url: String? = null) : Mutation()
     @Serializable data class RemoveHome(val id: String) : Mutation()
     /** Whether the hubs update every kid's Family Kids by themselves when a new release is out. */
     @Serializable data class SetAutoUpdate(val on: Boolean) : Mutation()
@@ -678,7 +681,12 @@ fun Family.apply(
         }
 
         is Mutation.SetHome -> if (home != null && home.id != m.id) this else
-            copy(home = HomeHub(m.id, m.name.take(40).ifBlank { "Home hub" }, m.addresses.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(4)))
+            copy(
+                home = HomeHub(
+                    m.id, m.name.take(40).ifBlank { "Home hub" }, m.addresses.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(4),
+                    url = m.url?.let(::cleanHubUrl) ?: home?.url.orEmpty(),
+                ),
+            )
         is Mutation.RemoveHome -> if (home?.id != m.id) this else
             // It knew every kid's secret: the kids' devices get new ones.
             copy(home = null, kids = kids.map { it.copy(rekey = true) })
