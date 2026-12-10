@@ -346,6 +346,53 @@ class FamilyTest {
         assertEquals(listOf("192.168.1.10"), by("a", Mutation.SetHome("h", "Home", listOf(" 192.168.1.10 ", ""))).home!!.addresses)
     }
 
+    @Test fun aPhoneRegistersOnlyItselfForWakeUpsAndOnlyWhileTheAdminWantsThem() {
+        val f = Family(name = "F", adminId = "a", parents = listOf(dev.darkv.fedorafamily.model.Parent("p", "Dad")))
+        fun Family.by(who: String, m: Mutation) = applyOp(dev.darkv.fedorafamily.model.Op(who, 1, 1, "2026-12-10", "x", m))
+        val reg = dev.darkv.fedorafamily.model.Push("https://ntfy.sh/upAbC123?up=1", "k", "au", "v", "vk")
+        val alerts = dev.darkv.fedorafamily.model.Alerts.PUSH
+        // Off until the admin picks it, and only the admin can.
+        assertEquals(f, f.by("a", Mutation.SetPush("a", reg)))
+        assertEquals(f, f.by("p", Mutation.SetAlerts(alerts)))
+        val on = f.by("a", Mutation.SetAlerts(alerts))
+        assertEquals(alerts, on.alerts)
+        // Each phone for itself, a phone of the family's, with an endpoint that looks like one.
+        val both = on.by("a", Mutation.SetPush("a", reg)).by("p", Mutation.SetPush("p", reg))
+        assertEquals(setOf("a", "p"), both.push.keys)
+        assertEquals(on, on.by("a", Mutation.SetPush("p", reg)))
+        assertEquals(on, on.by("x", Mutation.SetPush("x", reg)))
+        assertEquals(on, on.by("a", Mutation.SetPush("a", reg.copy(endpoint = "ftp://x.example.com/up"))))
+        assertEquals(setOf("p"), both.by("a", Mutation.SetPush("a", null)).push.keys)
+        // Removing the other parent drops theirs; going back to the app's own connection drops them all.
+        assertEquals(setOf("a"), both.by("a", Mutation.RemoveParent("p")).push.keys)
+        val off = both.by("a", Mutation.SetAlerts(dev.darkv.fedorafamily.model.Alerts.APP))
+        assertTrue(off.push.isEmpty())
+    }
+
+    @Test fun aWakeUpIsEncryptedForThePhoneAndSignedWithItsKey() {
+        val k = dev.darkv.fedorafamily.net.newPushKeys()
+        val body = dev.darkv.fedorafamily.net.encryptPush("wake".toByteArray(), k.key, k.auth)
+        assertFalse(String(body, Charsets.ISO_8859_1).contains("wake"))
+        assertEquals("wake", String(dev.darkv.fedorafamily.net.decryptPush(body, k.key, k.keyPrivate, k.auth)))
+        // The VAPID JWT: for the push server's origin, and its ES256 signature checks with the phone's public key.
+        val h = dev.darkv.fedorafamily.net.vapidHeader("https://ntfy.example.com:8443/upX?up=1", k.vapid, k.vapidKey)
+        val jwt = h.removePrefix("vapid t=").substringBefore(", k=")
+        assertEquals(k.vapid, h.substringAfter(", k="))
+        val (head, claims, sig) = jwt.split('.')
+        assertTrue(String(java.util.Base64.getUrlDecoder().decode(claims)).contains("\"aud\":\"https://ntfy.example.com:8443\""))
+        val raw = java.util.Base64.getUrlDecoder().decode(sig)
+        assertEquals(64, raw.size)
+        fun der(b: ByteArray): ByteArray { val t = b.dropWhile { it == 0.toByte() }.toByteArray(); val v = if (t[0] < 0) byteArrayOf(0) + t else t; return byteArrayOf(2, v.size.toByte()) + v }
+        val seq = der(raw.copyOfRange(0, 32)) + der(raw.copyOfRange(32, 64))
+        val pub = java.util.Base64.getUrlDecoder().decode(k.vapid)
+        val kf = java.security.KeyFactory.getInstance("EC")
+        val params = (java.security.KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair().public as java.security.interfaces.ECPublicKey).params
+        val key = kf.generatePublic(java.security.spec.ECPublicKeySpec(java.security.spec.ECPoint(java.math.BigInteger(1, pub.copyOfRange(1, 33)), java.math.BigInteger(1, pub.copyOfRange(33, 65))), params))
+        val ok = java.security.Signature.getInstance("SHA256withECDSA").apply { initVerify(key); update("$head.$claims".toByteArray()) }
+            .verify(byteArrayOf(0x30, seq.size.toByte()) + seq)
+        assertTrue(ok)
+    }
+
     @Test fun theHomeHubsInternetAddressIsOptionalAndKeptByOldStyleChanges() {
         val f = Family(name = "F", adminId = "a", home = dev.darkv.fedorafamily.model.HomeHub("h"), kids = listOf(dev.darkv.fedorafamily.model.Kid("k", "Sam")))
         fun Family.by(who: String, m: Mutation) = applyOp(dev.darkv.fedorafamily.model.Op(who, 1, 1, "2026-12-09", "x", m))

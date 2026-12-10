@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import dev.darkv.fedorafamily.model.Alerts
 import dev.darkv.fedorafamily.model.Family
 import dev.darkv.fedorafamily.model.Mutation
 import dev.darkv.fedorafamily.net.BT_UUID
@@ -83,7 +84,25 @@ class PhoneHub(ctx: Context, adminApp: Boolean, onAttention: (String, String) ->
         bluetooth = false,
         accept = { j -> state.home == null || j.hub == state.home?.id },
         internet = { state.home?.url.orEmpty() },
+        internetNow = ::internetNow,
     )
+
+    /** The app is on screen: it connects over the internet whatever the family's way of waking phones is. */
+    @Volatile var inFront = false
+        set(v) { field = v; if (v) home.poke() }
+    /** Woken by the home hub through a push app: connected over the internet until then (epoch ms). */
+    @Volatile private var wakeUntil = 0L
+
+    /** Whether the home hub wakes this phone through a push app, so it needn't keep its own connection while away. */
+    val woken get() = state.alerts == Alerts.PUSH && state.push.containsKey(selfId)
+
+    private fun internetNow() = !woken || inFront || System.currentTimeMillis() < wakeUntil
+
+    /** The home hub has something new: connect over the internet for [ms], if not connected at home already. */
+    fun wake(ms: Long) {
+        wakeUntil = System.currentTimeMillis() + ms
+        home.poke()
+    }
 
     val homeOnline get() = state.home?.let { isConnected(it.id) } == true
 

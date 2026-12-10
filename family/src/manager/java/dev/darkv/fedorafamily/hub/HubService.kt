@@ -91,11 +91,14 @@ class HubService : Service() {
         hub.start()
         // A new Family Parents installs by itself once Android allows that without a tap.
         if (watching == null) watching = scope.launch { hub.kidsRelease.collect { SelfUpdate.maybeAuto(this@HubService, it) } }
+        // Registers with the push app, or drops the registration, as the admin's choice for notifications away from home says.
+        if (pushing == null) pushing = scope.launch { hub.family.collect { if (it != null) UnifiedPush.sync(this@HubService, hub) } }
         return START_STICKY
     }
 
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
     private var watching: kotlinx.coroutines.Job? = null
+    private var pushing: kotlinx.coroutines.Job? = null
 
     override fun onDestroy() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
@@ -129,6 +132,7 @@ class HubController(private val ctx: Context) : Controller {
     override val homeConn = hub.home.conn
     override fun pairHome(address: String, code: String) = hub.pairHome(address, code)
     override val kidsRelease = hub.kidsRelease
+    override val pushNote: StateFlow<String> = UnifiedPush.status
 
     override fun installApk(kid: String, uri: Uri, label: String) {
         note.value = "Preparing $label…"

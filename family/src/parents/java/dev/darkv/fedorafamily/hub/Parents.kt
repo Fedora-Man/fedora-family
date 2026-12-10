@@ -112,7 +112,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        controller?.let { if (it.family.value != null) it.refreshLink() }
+        controller?.let {
+            it.hub.inFront = true
+            if (it.family.value != null) { it.refreshLink(); UnifiedPush.again(this, it.hub) }
+        }
+    }
+
+    override fun onPause() {
+        controller?.hub?.inFront = false
+        super.onPause()
     }
 }
 

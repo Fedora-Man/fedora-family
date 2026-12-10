@@ -7,7 +7,7 @@ plugins {
     application
 }
 
-version = "0.25.0"
+version = "0.26.0"
 
 // The family app's code that isn't Android: the model, the protocol, and the hub itself.
 sourceSets.main {
@@ -16,6 +16,7 @@ sourceSets.main {
         "dev/darkv/fedorafamily/model/**",
         "dev/darkv/fedorafamily/net/Wire.kt",
         "dev/darkv/fedorafamily/net/Ws.kt",
+        "dev/darkv/fedorafamily/net/WebPush.kt",
         "dev/darkv/fedorafamily/Store.kt",
         "dev/darkv/fedorafamily/hub/Hub.kt",
         "dev/darkv/fedorafamily/server/**",

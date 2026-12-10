@@ -35,6 +35,8 @@ private val order = compareBy<Op>({ it.at }, { it.by }, { it.seq })
 
 /** Ids that come out the same on every device that applies this change. */
 fun Family.applyOp(op: Op): Family {
+    // A phone registers only itself for wake-ups.
+    if (op.m is Mutation.SetPush && op.m.id != op.by) return this
     var n = 0
     val admin = op.by == adminId || (op.m.homeMay && home != null && op.by == home.id)
     return apply(op.m, admin, op.who, op.at, op.day, { "${op.id}.${n++}" })

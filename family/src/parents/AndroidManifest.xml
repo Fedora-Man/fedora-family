@@ -6,6 +6,15 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Family Parents updating itself from the family's GitHub releases. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Staying awake for a minute after the home hub wakes the phone through a push app (UnifiedPush). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- Finding the push apps on the phone, such as ntfy. -->
+    <queries>
+        <intent>
+            <action android:name="org.unifiedpush.android.distributor.REGISTER" />
+        </intent>
+    </queries>
 
     <application>
         <activity
@@ -36,6 +45,23 @@
         </service>
 
         <receiver android:name=".hub.SelfUpdateReceiver" android:exported="false" />
+
+        <!-- UnifiedPush: what the push app sends. Each carries this phone's random token, checked before use. -->
+        <receiver android:name=".hub.PushReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.NEW_ENDPOINT" />
+                <action android:name="org.unifiedpush.android.connector.MESSAGE" />
+                <action android:name="org.unifiedpush.android.connector.REGISTRATION_FAILED" />
+                <action android:name="org.unifiedpush.android.connector.UNREGISTERED" />
+                <action android:name="org.unifiedpush.android.connector.TEMP_UNAVAILABLE" />
+            </intent-filter>
+        </receiver>
+
+        <service android:name=".hub.PushRaise" android:exported="true">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.RAISE_TO_FOREGROUND" />
+            </intent-filter>
+        </service>
 
         <receiver android:name=".hub.BootReceiver" android:exported="true">
             <intent-filter>

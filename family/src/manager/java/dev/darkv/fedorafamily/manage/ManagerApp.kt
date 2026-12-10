@@ -55,6 +55,7 @@ import dev.darkv.fedorafamily.model.DayState
 import dev.darkv.fedorafamily.model.dayUsed
 import dev.darkv.fedorafamily.model.active
 import dev.darkv.fedorafamily.model.kidDay
+import dev.darkv.fedorafamily.model.Alerts
 import dev.darkv.fedorafamily.model.AppMode
 import dev.darkv.fedorafamily.model.AppRule
 import dev.darkv.fedorafamily.model.Family
@@ -559,6 +560,11 @@ private fun HomeHubPanel(c: Controller, f: Family) {
                 if (c.admin) TextButton({ editing = true }) { Text("Addresses") }
             }
             Dim(if (h.url.isEmpty()) "Away from home: off" else "Away from home: ${h.url}")
+            if (h.url.isNotEmpty()) {
+                val pushNote by c.pushNote.collectAsStateWithLifecycle()
+                Dim(if (f.alerts == Alerts.PUSH) "Notifications: through a push app such as ntfy" else "Notifications: Family's own connection")
+                if (f.alerts == Alerts.PUSH && pushNote.isNotEmpty()) Dim(pushNote)
+            }
             if (c.admin) Row {
                 TextButton({ away = true }) { Text("Away from home") }
                 TextButton({ removing = true }) { Text("Remove the home hub", color = Warn) }
@@ -608,6 +614,7 @@ private fun HomeHubPanel(c: Controller, f: Family) {
     }
     if (away && h != null) {
         var url by remember { mutableStateOf(h.url) }
+        var alerts by remember { mutableStateOf(f.alerts) }
         val clean = cleanHubUrl(url)
         AlertDialog(
             onDismissRequest = { away = false },
@@ -620,10 +627,20 @@ private fun HomeHubPanel(c: Controller, f: Family) {
                         isError = url.isNotEmpty() && clean.isEmpty(),
                         supportingText = { if (url.isNotEmpty() && clean.isEmpty()) Text("Type a wss:// address") },
                     )
+                    if (clean.isNotEmpty()) {
+                        Text("Notifications away from home", fontWeight = FontWeight.SemiBold)
+                        Choice(alerts == Alerts.APP, "Family's own connection") { alerts = Alerts.APP }
+                        Choice(alerts == Alerts.PUSH, "Through a push app such as ntfy") { alerts = Alerts.PUSH }
+                    }
                 }
             },
             confirmButton = {
-                TextButton({ c.send(Mutation.SetHome(h.id, h.name, h.addresses, url = clean)); away = false }, enabled = url.isEmpty() || clean.isNotEmpty()) {
+                TextButton({
+                    c.send(Mutation.SetHome(h.id, h.name, h.addresses, url = clean))
+                    val want = if (clean.isEmpty()) Alerts.APP else alerts
+                    if (want != f.alerts) c.send(Mutation.SetAlerts(want))
+                    away = false
+                }, enabled = url.isEmpty() || clean.isNotEmpty()) {
                     Text(if (url.isEmpty() && h.url.isNotEmpty()) "Turn off" else "Save")
                 }
             },

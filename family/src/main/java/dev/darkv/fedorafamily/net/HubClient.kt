@@ -41,7 +41,9 @@ sealed class Conn {
  * [preferred] address answers again, and moves back to it.
  * While [enabled] is false it doesn't look, for when the other side has connected to this device already.
  * [accept] can turn down a hub that answered, by its id: for a connection meant for one hub in particular.
- * [internet] is the home hub's internet address, tried last, once this device is in the family: see Ws.kt.
+ * [internet] is the home hub's internet address, tried last, once this device is in the family: see Ws.kt. While
+ * [internetNow] is false it isn't tried, and a connection over it is closed: for a parent's phone that the home hub
+ * wakes through a push app instead.
  */
 class HubClient(
     private val ctx: Context,
@@ -55,6 +57,7 @@ class HubClient(
     private val bluetooth: Boolean = true,
     private val accept: (Joined) -> Boolean = { true },
     private val internet: () -> String = { "" },
+    private val internetNow: () -> Boolean = { true },
 ) {
     private val file = JsonFile(File(ctx.filesDir, fileName), ClientConfig.serializer()) { ClientConfig() }
     val config = MutableStateFlow(file.load())
@@ -97,7 +100,7 @@ class HubClient(
                 val l = link ?: continue
                 // A connection that went quiet is gone, even if the system hasn't said so: closing it lets the loop
                 // look for the hub again. Closing also frees a send that is stuck on it.
-                if (System.currentTimeMillis() - heard > 50_000) l.close() else l.trySend(Msg.Ping)
+                if (System.currentTimeMillis() - heard > 50_000 || (l.remote && !internetNow())) l.close() else l.trySend(Msg.Ping)
                 if (++n % 4 == 0 && preferredAnswers(l)) l.close()
             }
         }, "hub-ping").apply { isDaemon = true; start() }
@@ -212,7 +215,7 @@ class HubClient(
             yield(l to { cfg: ClientConfig -> cfg.copy(bluetooth = address) })
         // Last, the home hub over the internet, for a device the family knows already: joining is on the home network.
         val url = internet()
-        if (url.isNotEmpty() && c.state == "joined" && c.secret.isNotEmpty())
+        if (url.isNotEmpty() && c.state == "joined" && c.secret.isNotEmpty() && internetNow())
             wsLink(url, c.id, unb64(c.secret), System.currentTimeMillis() + hubAhead)?.let { yield(it to keep) }
     }
 

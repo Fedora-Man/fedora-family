@@ -158,6 +158,26 @@ On the admin's phone open **Parents and home hub**, tap **Away from home**, type
 answers; back home, it moves to the home network again within a minute. The chip on the home screen then says
 **Connected over the internet**. To turn it off, empty the address and tap **Turn off**: the hub closes its port.
 
+### Notifications away from home
+
+When a kid asks for more time, an app or a site, Family Parents shows a notification, at home and away. Away from
+home there are two ways for it to hear about it. The admin picks one under **Away from home**, below the address:
+
+- **Family's own connection** (the default). Family Parents keeps its connection to the hub open all the time. It
+  needs nothing else, but it uses some battery, and some phones' battery savers (Honor and Xiaomi in particular) cut it
+  off now and then.
+- **Through a push app such as ntfy.** Family Parents doesn't keep a connection open away from home. When a kid asks
+  for something, the hub wakes the phone through a [UnifiedPush](https://unifiedpush.org) app on it, and Family
+  Parents connects for a minute, fetches the request and shows its own notification, with the kid's name. The
+  wake-up says nothing about your family: it is encrypted for the phone and holds only the word "wake", so the push service never
+  sees names or requests. It uses less battery, because the push app keeps one connection for all its apps.
+
+For the push app, install [ntfy](https://ntfy.sh) on each parent's phone (from F-Droid or Google Play) and open
+Family Parents once. It registers with ntfy by itself, and the home hub panel says **This phone: woken through ntfy**.
+ntfy uses the public ntfy.sh server unless you set your own in ntfy's settings, which then must be reachable from the
+hub. Any other UnifiedPush app works too. A phone without a push app keeps its own connection, so it still hears about
+everything. At home nothing changes: the phones are connected over the home Wi-Fi.
+
 ### Or with a VPN
 
 Without a public name, a VPN into your home network such as **Tailscale** works for the parents' phones:
@@ -212,6 +232,11 @@ and use the code it shows now.
 means the way in works, and the problem is on the device (check its clock: it may be no more than 15 minutes off).
 A browser error about the certificate or no answer at all means the router's port forwarding or the proxy isn't
 right. With the built-in proxy, the hub's log shows Caddy's errors, starting with `Proxy:`.
+
+**A phone away from home gets no notifications through ntfy.** Check the home hub panel in Family Parents says
+**This phone: woken through ntfy**, and that ntfy is allowed to run in the background. The hub's log says
+`Couldn't wake … phone` when the push server didn't take a wake-up: the hub must be able to reach it (ntfy.sh, or your
+own ntfy server).
 
 **Times are off by some hours.** Set `TZ` in `compose.yml` to your time zone and run `sudo docker compose up -d`
 again.

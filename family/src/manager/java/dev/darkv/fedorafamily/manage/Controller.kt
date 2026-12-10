@@ -27,4 +27,6 @@ interface Controller {
     fun pairHome(address: String, code: String)
     /** The newest Family Kids on GitHub, as the hubs last found it. */
     val kidsRelease: StateFlow<AppRelease?>
+    /** How this phone hears about kids' requests away from home, when there is something to say; "" otherwise. */
+    val pushNote: StateFlow<String> get() = kotlinx.coroutines.flow.MutableStateFlow("")
 }

@@ -270,7 +270,9 @@ in `family/server/build/dist`; add `build: .` to the compose file and run `sudo 
 To reach the hub away from home, give it an internet address such as `wss://family.example.com` under **Away from
 home**: kids' tablets and parents' phones then reach it from anywhere, through your own reverse proxy or the one built
 into the hub (`PUBLIC_DOMAIN`). Only devices already in the family get in; joining stays on the home Wi-Fi. See
-[Reaching it away from home](docs/home-hub.md#reaching-it-away-from-home). A VPN address such as Tailscale's under
+[Reaching it away from home](docs/home-hub.md#reaching-it-away-from-home). Away from home, Family Parents hears
+about kids' requests over its own connection to the hub, or, to save battery, the hub wakes it through a push app
+such as ntfy: see [Notifications away from home](docs/home-hub.md#notifications-away-from-home). A VPN address such as Tailscale's under
 **Addresses** works too, for the parents' phones. **Remove the home hub** makes it forget the family.
 
 ## Device owner: the strongest protection

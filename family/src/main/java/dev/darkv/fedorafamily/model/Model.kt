@@ -226,6 +226,22 @@ data class HomeHub(
     val url: String = "",
 )
 
+/**
+ * How a parent's phone away from home hears that a kid asked for something. [APP]: Family Parents keeps its own
+ * connection to the home hub open. [PUSH]: it doesn't; the home hub wakes it through a UnifiedPush app on the phone,
+ * such as ntfy, and the phone then connects to fetch what is new. A phone without such an app keeps its own connection.
+ */
+@Serializable
+enum class Alerts { APP, PUSH }
+
+/**
+ * A phone's UnifiedPush registration: where the home hub posts a wake-up, the keys it encrypts it with (RFC 8291, base64url),
+ * and the phone's VAPID key pair that signs it (the public key base64url, the private one PKCS#8 base64). The wake-up
+ * carries no names or requests.
+ */
+@Serializable
+data class Push(val endpoint: String, val key: String, val auth: String, val vapid: String, val vapidKey: String)
+
 @Serializable
 data class Invite(val code: String, val name: String, val expires: Long, val failures: Int = 0)
 
@@ -273,6 +289,10 @@ data class Family(
     /** How Chrome is set up for all kids, and the sites allowed (true) or blocked (false) for all kids: see [WebRule]. */
     val web: WebRule = WebRule(),
     val sites: Map<String, Boolean> = emptyMap(),
+    /** How the parents' phones hear about kids' requests away from home: see [Alerts]. */
+    val alerts: Alerts = Alerts.APP,
+    /** Each parent's phone's push registration, by its id, while [alerts] is [Alerts.PUSH]. */
+    val push: Map<String, Push> = emptyMap(),
 ) {
     fun kid(id: String) = kids.firstOrNull { it.id == id }
     fun routine(id: String) = routines.firstOrNull { it.id == id }

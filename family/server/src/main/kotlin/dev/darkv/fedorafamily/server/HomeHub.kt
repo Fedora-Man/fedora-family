@@ -4,7 +4,9 @@ import dev.darkv.fedorafamily.JsonFile
 import dev.darkv.fedorafamily.hub.Hub
 import dev.darkv.fedorafamily.hub.HubHost
 import dev.darkv.fedorafamily.hub.HubRole
+import dev.darkv.fedorafamily.model.Alerts
 import dev.darkv.fedorafamily.model.Family
+import dev.darkv.fedorafamily.model.Push
 import dev.darkv.fedorafamily.net.DEFAULT_PORT
 import dev.darkv.fedorafamily.net.WS_PORT
 import dev.darkv.fedorafamily.net.HubHandshake
@@ -14,6 +16,7 @@ import dev.darkv.fedorafamily.net.b64
 import dev.darkv.fedorafamily.net.inviteKey
 import dev.darkv.fedorafamily.net.newId
 import dev.darkv.fedorafamily.net.newInviteCode
+import dev.darkv.fedorafamily.net.sendWake
 import dev.darkv.fedorafamily.net.unb64
 import kotlinx.serialization.Serializable
 import java.io.File
@@ -38,7 +41,11 @@ data class HomeConfig(
  * It starts out unpaired and shows a code. The admin types its address and the code into Family Parents, which pairs
  * the two and sends it the family. It takes the other parent in with the admin's invite, like the admin's device does.
  */
-class HomeHub(host: HubHost, port: Int = DEFAULT_PORT, private val internetPort: Int = WS_PORT) : Hub(host, HubRole.HOME, port) {
+class HomeHub(
+    host: HubHost, port: Int = DEFAULT_PORT, private val internetPort: Int = WS_PORT,
+    /** Posts a wake-up to a phone; returns the push server's HTTP status. Tests swap it. */
+    private val sendWake: (Push) -> Int = ::sendWake,
+) : Hub(host, HubRole.HOME, port) {
     private val file = JsonFile(File(host.dir, "home.json"), HomeConfig.serializer()) { HomeConfig() }
     @Volatile var config = file.load()
         private set
@@ -117,6 +124,29 @@ class HomeHub(host: HubHost, port: Int = DEFAULT_PORT, private val internetPort:
         if (before.name != now.name || before.kids.size != now.kids.size || before.parents.size != now.parents.size)
             host.log("Family \"${now.name}\": ${now.kids.size} kids, ${1 + now.parents.size} parents")
         internet()
+    }
+
+    /** When each phone was last woken, by id: one wake-up every 20 seconds is plenty, the phone fetches everything new. */
+    private val woken = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val waker = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "hub-wake").apply { isDaemon = true } }
+
+    /**
+     * A kid asked for something: wake the parents' phones that registered for wake-ups and aren't connected. The
+     * wake-up carries nothing; each phone connects and hears about the request from the family itself.
+     */
+    override fun attended() {
+        val f = state
+        if (f.alerts != Alerts.PUSH) return
+        val now = System.currentTimeMillis()
+        for ((id, p) in f.push) {
+            if (isConnected(id) || now - (woken[id] ?: 0) < 20_000) continue
+            woken[id] = now
+            val name = if (id == f.adminId) f.admin.ifBlank { "the admin" } else f.parents.firstOrNull { it.id == id }?.name ?: "a parent"
+            waker.execute {
+                val code = sendWake(p)
+                if (code !in 200..299) host.log("Couldn't wake $name's phone through ${runCatching { java.net.URI(p.endpoint).host }.getOrNull()}: " + if (code == 0) "no answer" else "HTTP $code")
+            }
+        }
     }
 
     /** Removed from the family: a new identity, and a new code to pair with again. */

@@ -1,6 +1,7 @@
 package dev.darkv.fedorafamily.model
 
 import dev.darkv.fedorafamily.net.cleanHubUrl
+import dev.darkv.fedorafamily.net.pushEndpointOk
 import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.LocalDate
@@ -342,6 +343,8 @@ sealed class Mutation {
     @Serializable data class RemoveHome(val id: String) : Mutation()
     /** Whether the hubs update every kid's Family Kids by themselves when a new release is out. */
     @Serializable data class SetAutoUpdate(val on: Boolean) : Mutation()
+    /** How the parents' phones hear about kids' requests away from home. Back to [Alerts.APP] drops every phone's registration. */
+    @Serializable data class SetAlerts(val alerts: Alerts) : Mutation()
     /** Adds a routine, or changes the one with the same id; a blank id makes a new one. */
     @Serializable data class SetRoutine(val routine: Routine) : Mutation()
     /** Removes a routine, and the plans that use it. */
@@ -358,6 +361,8 @@ sealed class Mutation {
     @Serializable data class SetSite(val kid: String?, val site: String, val allow: Boolean?, val until: Long = 0) : Mutation()
     @Serializable data class KidAskSite(val kid: String, val site: String, val note: String = "") : Mutation()
     @Serializable data class DismissSiteRequest(val kid: String, val site: String) : Mutation()
+    /** A parent's phone [id] registers for wake-ups, or drops its registration with null. Only the phone itself makes it. */
+    @Serializable data class SetPush(val id: String, val push: Push?) : Mutation()
 
     // Made by a hub from what happened on the network or on a kid's device, so that both parents' devices learn it
     @Serializable data class AddParent(val id: String, val name: String, val device: String, val secret: String, val code: String) : Mutation()
@@ -382,7 +387,7 @@ sealed class Mutation {
     val adminOnly
         get() = this is RenameFamily || this is CreateInvite || this is RevokeInvite || this is RemoveParent ||
             this is RenameKid || this is RemoveKid || this is AddParent || this is InviteFailed ||
-            this is SetHome || this is RemoveHome || this is SetAutoUpdate
+            this is SetHome || this is RemoveHome || this is SetAutoUpdate || this is SetAlerts
 
     /** The home hub takes the other parent in with the admin's invite, so these count as the admin's when it makes them. */
     val homeMay get() = this is AddParent || this is InviteFailed
@@ -661,7 +666,7 @@ fun Family.apply(
         is Mutation.RemoveParent -> {
             val p = parents.firstOrNull { it.id == m.id } ?: return this
             // The kids' devices get new secrets, so that the removed parent's device can't reach them any more.
-            copy(parents = parents - p, removed = removed + Removed(p.id, p.secret), kids = kids.map { it.copy(rekey = true) })
+            copy(parents = parents - p, removed = removed + Removed(p.id, p.secret), kids = kids.map { it.copy(rekey = true) }, push = push - p.id)
         }
         is Mutation.Approve -> {
             val r = requests.firstOrNull { it.id == m.request } ?: return this
@@ -687,6 +692,13 @@ fun Family.apply(
                     url = m.url?.let(::cleanHubUrl) ?: home?.url.orEmpty(),
                 ),
             )
+        is Mutation.SetAlerts -> copy(alerts = m.alerts, push = if (m.alerts == Alerts.PUSH) push else emptyMap())
+        is Mutation.SetPush -> when {
+            m.id != adminId && parents.none { it.id == m.id } -> this
+            m.push == null -> copy(push = push - m.id)
+            alerts != Alerts.PUSH || !pushEndpointOk(m.push.endpoint) -> this
+            else -> copy(push = push + (m.id to m.push))
+        }
         is Mutation.RemoveHome -> if (home?.id != m.id) this else
             // It knew every kid's secret: the kids' devices get new ones.
             copy(home = null, kids = kids.map { it.copy(rekey = true) })

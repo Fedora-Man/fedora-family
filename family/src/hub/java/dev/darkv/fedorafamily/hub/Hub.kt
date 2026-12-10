@@ -234,19 +234,26 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
 
     /** Lets the parent here know what the kids asked for, whichever hub heard it. */
     private fun attention(before: Family, now: Family) {
+        var any = false
+        fun tell(title: String, text: String) { any = true; host.attention(title, text) }
         for (r in now.requests) if (before.requests.none { it.id == r.id })
-            host.attention("${r.name} wants to join", "Check the code ${r.code} on their device, then approve or reject.")
+            tell("${r.name} wants to join", "Check the code ${r.code} on their device, then approve or reject.")
         for (k in now.kids) {
             val b = before.kid(k.id) ?: continue
-            for (a in k.appRequests) if (b.appRequests.none { it.pkg == a.pkg }) host.attention("${k.name} installed ${a.label}", "It stays blocked until you allow it.")
+            for (a in k.appRequests) if (b.appRequests.none { it.pkg == a.pkg }) tell("${k.name} installed ${a.label}", "It stays blocked until you allow it.")
             val t = k.timeRequest
-            if (t != null && t != b.timeRequest) host.attention("${k.name} asks for more time", "${t.minutes} more minutes today" + reasonText(t.reason).let { r -> if (r.isEmpty()) "." else ": $r." })
-            for (w in k.wishes) if (b.wishes.none { it.id == w.id }) host.attention("${k.name} asks for ${w.label}", "Allow it, or say not now.")
+            if (t != null && t != b.timeRequest) tell("${k.name} asks for more time", "${t.minutes} more minutes today" + reasonText(t.reason).let { r -> if (r.isEmpty()) "." else ": $r." })
+            for (w in k.wishes) if (b.wishes.none { it.id == w.id }) tell("${k.name} asks for ${w.label}", "Allow it, or say not now.")
             for (c in k.claims) if (b.claims.none { it.id == c.id }) now.chores.firstOrNull { it.id == c.chore }?.let { ch ->
-                host.attention("${k.name} did a task", "${ch.title}. Say yes to give ${ch.minutes} minutes.")
+                tell("${k.name} did a task", "${ch.title}. Say yes to give ${ch.minutes} minutes.")
             }
+            for (w in k.siteWishes) if (b.siteWishes.none { it.site == w.site }) tell("${k.name} asks for ${w.site}", "Allow it, or say not now.")
         }
+        if (any) attended()
     }
+
+    /** After something a parent should hear about, for the subclass: the home hub wakes the phones that are away. */
+    protected open fun attended() {}
 
     /** This copy was removed from the family, or never let in: start over. */
     @Synchronized

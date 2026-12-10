@@ -171,4 +171,40 @@ class HomeHubTest {
         // Its own id gets nothing but the news that it was removed.
         assertEquals(ROLE_REMOVED, PhoneLike(dir(), HubRole.PARENT).apply { id = parent.id }.dial(port, MODE_AUTH, pj.secret).role)
     }
+
+    @Test fun theHomeHubWakesAParentsPhoneThatIsAwayWhenAKidAsks() {
+        val sent = java.util.concurrent.CopyOnWriteArrayList<dev.darkv.fedorafamily.model.Push>()
+        val home = HomeHub(TestHost(dir()), 0, sendWake = { sent += it; 201 }).apply { start() }
+        val port = homePort(home)
+        val admin = PhoneLike(dir(), HubRole.ADMIN).apply { start(); mutate(Mutation.RenameFamily("Fedora", "Dad")) }
+        val j = admin.dial(port, MODE_PAIR, inviteKey(home.code))
+        admin.mutate(Mutation.SetHome(j.hub, "Home hub", emptyList()))
+        val reg = dev.darkv.fedorafamily.model.Push("https://ntfy.example.com/upAbc?up=1", "k", "a", "v", "vk")
+        admin.mutate(Mutation.SetAlerts(dev.darkv.fedorafamily.model.Alerts.PUSH))
+        admin.mutate(Mutation.SetPush(admin.f.adminId, reg))
+        waitFor("home hub has the registration") { home.familyNow()?.push?.get(admin.f.adminId) == reg }
+
+        fun kidAsksToJoin(name: String) {
+            val s = Socket("127.0.0.1", port)
+            val l = Link(s.getInputStream(), s.getOutputStream(), s, "Wi-Fi")
+            assertEquals(ROLE_PENDING, clientHandshake(l, newId(), MODE_JOIN, null, name, "Tablet").role)
+            waitFor("request at home") { home.familyNow()!!.requests.any { it.name == name } }
+            l.close()
+        }
+
+        // Connected: the phone hears it itself, no wake-up.
+        kidAsksToJoin("Sam")
+        Thread.sleep(300)
+        assertTrue(sent.isEmpty())
+        // Away and not connected: one wake-up, to the phone's own endpoint.
+        admin.hangUp()
+        waitFor("admin's phone gone") { !home.isConnected(admin.f.adminId) }
+        kidAsksToJoin("Lina")
+        waitFor("woken") { sent.size == 1 }
+        assertEquals(reg, sent.single())
+        // A second ask straight after doesn't wake it again: the phone fetches everything once it connects.
+        kidAsksToJoin("Omar")
+        Thread.sleep(300)
+        assertEquals(1, sent.size)
+    }
 }
