@@ -332,30 +332,29 @@ class MainActivity : ComponentActivity() {
         val homeIntent = remember { d.homeIntent() }
 
         Text("Family Kids", Modifier.padding(top = 20.dp), fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Dim("A parent sets this device up: allow the items below, then ask to join.")
 
         SectionTitle("1 · Allow these on this device")
         Panel {
-            Step(usage, "Usage access", "Needed to count screen time and to know which app is open.") {
+            Step(usage, "Usage access", "Counts screen time.") {
                 open(Settings.ACTION_USAGE_ACCESS_SETTINGS, false)
             }
-            if (owner) Step(true, "Device owner", "Apps are blocked by the system, installs are silent, and the rules can't be switched off on the device.", null)
+            if (owner) Step(true, "Device owner", "", null)
             else {
-                Step(overlay, "Display over other apps", "Needed to put the lock screen in front of apps that aren't allowed.") {
+                Step(overlay, "Display over other apps", "Shows the lock screen.") {
                     open(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true)
                 }
-                Step(guarded, "Protect from removal", "Stops this app from being uninstalled, and switches the screen off when the device locks.") {
+                Step(guarded, "Protect from removal", "Stops uninstalling.") {
                     try { startActivity(d.guardIntent()) } catch (_: Exception) {}
                 }
-                Step(installs, "Install apps", "Lets a parent send apps to this device. Someone still confirms each one here.") {
+                Step(installs, "Install apps", "Lets parents send apps.") {
                     open(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, true)
                 }
                 KeepRunning(d, check)
-                if (homeIntent != null) Step(home, "Family home screen (recommended)", "Shows the apps on this device and greys out the ones that are blocked.") {
+                if (homeIntent != null) Step(home, "Family home screen (recommended)", "") {
                     try { askHome.launch(homeIntent) } catch (_: Exception) {}
                 }
                 if (!ready) {
-                    Dim("If Android says a setting is restricted: open this app's info, tap ⋮, choose \"Allow restricted settings\", and try again.")
+                    Dim("Restricted? App info → ⋮ → Allow restricted settings.")
                     TextButton({ open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true) }) { Text("Open the app's info page") }
                 }
             }
@@ -365,7 +364,7 @@ class MainActivity : ComponentActivity() {
         Panel {
             if (pending && conn is Conn.Waiting) {
                 Text("Waiting for approval", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                Dim("Family Parents shows a request from this device. Approve it there if it shows this code:")
+                Dim("Approve in Family Parents if it shows this code:")
                 Text(conn.code.chunked(3).joinToString(" "), fontFamily = FontFamily.Monospace, fontSize = 36.sp, fontWeight = FontWeight.Bold)
                 TextButton({ engine.client.reset() }) { Text("Cancel the request") }
             } else {
@@ -376,7 +375,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         HubAddress(engine.client)
-        if (owner) TextButton({ d.giveUpOwner(); check++ }) { Text("Stop being device owner, so the app can be uninstalled") }
+        if (owner) TextButton({ d.giveUpOwner(); check++ }) { Text("Stop being device owner") }
     }
 
     /**
@@ -386,15 +385,15 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun KeepRunning(d: Device, check: Any) {
         val watching = remember(check) { d.watching }
-        Step(watching, "Watch apps (accessibility)", "Tells Family Kids at once which app is opened, and keeps the device from freezing it. Open Installed apps or Downloaded apps, pick Family Kids and turn it on.") {
+        Step(watching, "Watch apps (accessibility)", "Pick Family Kids in the list and turn it on.") {
             open(Settings.ACTION_ACCESSIBILITY_SETTINGS, false)
         }
         val free = remember(check) { d.batteryFree }
         val maker = remember { d.makerLaunchIntent() }
-        Step(free, "Keep running", "Lets this app keep the rules and stay in touch with your parents' phones while the screen is off.") {
+        Step(free, "Keep running", "") {
             try { startActivity(d.batteryIntent()) } catch (_: Exception) { open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, false) }
         }
-        if (maker != null) Step(false, "App launch", "This device can freeze apps by itself, and then the rules stop too. Find Family Kids, turn off Manage automatically, and turn on all three switches.") {
+        if (maker != null) Step(false, "App launch", "Family Kids → turn off Manage automatically, turn on all three switches.") {
             try { startActivity(maker) } catch (_: Exception) {}
         }
     }
@@ -507,7 +506,6 @@ class MainActivity : ComponentActivity() {
                 val homeIntent = remember { d.homeIntent()?.takeIf { Build.VERSION.SDK_INT >= 29 } }
                 if (!home && homeIntent != null) Panel {
                     Text("Family home screen", fontWeight = FontWeight.SemiBold)
-                    Dim("Shows the kid's apps and greys out the ones that are blocked right now.")
                     FilledTonalButton({ try { askHome.launch(homeIntent) } catch (_: Exception) {} }) { Text("Use it") }
                 }
                 Panel { KeepRunning(d, beat) }

@@ -297,7 +297,7 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
                 Panel {
                     Asker(k, icons, "${k.name} asks for ${w.label}", listOf(w.note.takeIf { it.isNotBlank() }?.let { "\u201C$it\u201D" }.orEmpty(), agoText(w.at)).filter { it.isNotEmpty() }.joinToString(" · "))
                     val there = k.installed.any { it.pkg == w.pkg }
-                    Dim(if (there) "It's on their device and blocked. Yes allows it." else "Yes allows it and opens it in Google Play on their device to install.")
+                    Dim(if (there) "Installed, blocked" else "Not installed yet")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button({ c.send(Mutation.GrantWish(k.id, w.id)) }) { Text("Allow") }
                         OutlinedButton({ c.send(Mutation.DenyWish(k.id, w.id)) }) { Text("Not now") }
@@ -312,7 +312,6 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
             items(siteWishes, key = { "sw" + it.first.id + it.second.id }) { (k, w) ->
                 Panel {
                     Asker(k, icons, "${k.name} asks for ${w.site}", listOf(w.note.takeIf { it.isNotBlank() }?.let { "\u201C$it\u201D" }.orEmpty(), agoText(w.at)).filter { it.isNotEmpty() }.joinToString(" · "))
-                    Dim("Yes opens it in Chrome on their device, with every address under it.")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button({ c.send(Mutation.SetSite(k.id, w.site, true)) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) { Text("Allow") }
                         OutlinedButton({ c.send(Mutation.SetSite(k.id, w.site, true, endOfToday())) }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) { Text("Today") }
@@ -328,7 +327,6 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
             items(claims, key = { "c" + it.second.id }) { (k, cl, ch) ->
                 Panel {
                     Asker(k, icons, "${k.name}: ${ch.emoji} ${ch.title}", agoText(cl.at))
-                    Dim("Say yes to give ${minutesText(ch.minutes)} today.")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button({ c.send(Mutation.AnswerClaim(k.id, cl.id, true)) }) { Text("Yes, +${minutesText(ch.minutes)}") }
                         OutlinedButton({ c.send(Mutation.AnswerClaim(k.id, cl.id, false)) }) { Text("Not yet") }
@@ -343,7 +341,6 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
             items(installed, key = { "i" + it.first.id + it.second.pkg }) { (k, app) ->
                 Panel {
                     Asker(k, icons, "${k.name} installed ${app.label}", "")
-                    Dim("It stays blocked until you allow it.")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button({ c.send(Mutation.SetKidApp(k.id, app.pkg, AppRule(AppMode.ALLOWED))) }) { Text("Allow") }
                         OutlinedButton({ c.send(Mutation.DismissAppRequest(k.id, app.pkg)) }) { Text("Keep blocked") }
@@ -387,22 +384,22 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
             }
         }
         item { SectionTitle("Rules for all kids") }
-        item { AllKids("Apps for all kids", "Which apps every kid can use, unless a kid has their own rule.") { open("apps") } }
-        item { AllKids("Time for all kids", "Hours, daily time and breaks, unless a kid has their own.") { open("time") } }
+        item { AllKids("Apps for all kids", "") { open("apps") } }
+        item { AllKids("Time for all kids", "Hours, daily time and breaks") { open("time") } }
         item { AllKids("Websites for all kids", webText(f.web) + if (f.sites.isEmpty()) "" else " · ${f.sites.size} site" + if (f.sites.size == 1) "" else "s") { open("web") } }
         item {
             val today = LocalDate.now().toString()
             val next = f.plans.filter { it.to >= today }.minByOrNull { it.from }
             AllKids(
                 "Routines and calendar",
-                if (next == null) "School days, holidays, a sick day: other hours and apps on the dates you pick."
+                if (next == null) "Nothing planned"
                 else "Next: ${f.routine(next.routine)?.title ?: "a routine"}, ${planKids(f, next)}, ${datesText(next)}",
             ) { open("routines") }
         }
         item {
             AllKids(
                 "Tasks to earn time",
-                if (f.chores.isEmpty()) "Kids say they did a task, you say yes, they get the minutes." else f.chores.joinToString { it.emoji + " " + it.title },
+                if (f.chores.isEmpty()) "No tasks yet" else f.chores.joinToString { it.emoji + " " + it.title },
             ) { open("chores") }
         }
 
@@ -491,7 +488,7 @@ fun FamilyPage(c: Controller, f: Family, onBack: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(i.code.chunked(4).joinToString(" "), fontFamily = FontFamily.Monospace, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                            Dim("Invite for ${i.name.ifEmpty { "a parent" }}. Type it into Family Parents on their phone within ${((i.expires - now) / 60_000 + 1)} min.")
+                            Dim("For ${i.name.ifEmpty { "a parent" }} · ⏳ ${((i.expires - now) / 60_000 + 1)} min")
                         }
                         TextButton({ c.send(Mutation.RevokeInvite(i.code)) }) { Text("Cancel") }
                     }
@@ -499,10 +496,6 @@ fun FamilyPage(c: Controller, f: Family, onBack: () -> Unit) {
                 // Two parents: the admin and one more.
                 if (c.admin && f.parents.isEmpty() && f.invites.none { it.expires > now }) {
                     FilledTonalButton({ inviting = true }) { Text("Invite the other parent") }
-                    Dim(
-                        if (f.home != null) "They join at the home hub, so your device doesn't have to be around. Their device gets its own copy of the family, and either of you can control the kids."
-                        else "Their device gets its own copy of the family, and either of you can control the kids without the other's device. Your devices share changes whenever they reach each other.",
-                    )
                 }
             }
         }
@@ -550,7 +543,6 @@ private fun HomeHubPanel(c: Controller, f: Family) {
     Panel {
         if (h == null) {
             Text("Add a home hub", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Dim("A computer always on at home, such as a NAS, that keeps the kids' devices in reach while you're out.")
             val text = connText(conn, "the home hub")
             if (text.isNotEmpty() && conn !is Conn.Idle) Text(text, color = if (conn is Conn.Failed) Warn else MaterialTheme.colorScheme.primary, fontSize = 14.sp)
             FilledTonalButton({ adding = true }) { Text("Add a home hub") }
@@ -559,14 +551,14 @@ private fun HomeHubPanel(c: Controller, f: Family) {
                 Column(Modifier.weight(1f)) {
                     Text(h.name, fontWeight = FontWeight.SemiBold)
                     Dim(
-                        if (h.online && (conn as? Conn.Online)?.via == "Internet") "Connected over the internet · ${h.url.removePrefix("wss://")}"
-                        else if (h.online) "Connected" + h.addresses.firstOrNull()?.let { " · $it" }.orEmpty()
-                        else "Out of reach. The parents' devices are the hubs until it's back.",
+                        if (h.online && (conn as? Conn.Online)?.via == "Internet") "🌐 Connected over the internet"
+                        else if (h.online) "🟢 Connected" + h.addresses.firstOrNull()?.let { " · $it" }.orEmpty()
+                        else "⚪ Out of reach",
                     )
                 }
                 if (c.admin) TextButton({ editing = true }) { Text("Addresses") }
             }
-            Dim(if (h.url.isEmpty()) "Away from home: off. Devices reach it on the home network only." else "Away from home: ${h.url}")
+            Dim(if (h.url.isEmpty()) "Away from home: off" else "Away from home: ${h.url}")
             if (c.admin) Row {
                 TextButton({ away = true }) { Text("Away from home") }
                 TextButton({ removing = true }) { Text("Remove the home hub", color = Warn) }
@@ -581,7 +573,6 @@ private fun HomeHubPanel(c: Controller, f: Family) {
             title = { Text("Add a home hub") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Open the home hub's page (port 47616) or its log. Type its address and the code it shows.")
                     OutlinedTextField(
                         address, { address = it.trim() }, label = { Text("Address, such as 192.168.1.10") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -603,8 +594,7 @@ private fun HomeHubPanel(c: Controller, f: Family) {
             title = { Text("Home hub addresses") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Where devices look for the hub, in order, separated by commas.")
-                    OutlinedTextField(list, { list = it }, singleLine = false)
+                    OutlinedTextField(list, { list = it }, label = { Text("Addresses, comma-separated") }, singleLine = false)
                 }
             },
             confirmButton = {
@@ -624,7 +614,6 @@ private fun HomeHubPanel(c: Controller, f: Family) {
             title = { Text("Away from home") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Dim("The hub's internet address, for the family's devices when they're out. Setting it up is in the home hub guide.")
                     OutlinedTextField(
                         url, { url = it.trim() }, label = { Text("Address, such as wss://family.example.com") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
@@ -671,7 +660,6 @@ fun FamilySetup(f: Family, action: String, onDismiss: (() -> Unit)?, onBack: (()
         title = { Text(if (onDismiss == null) "Set up your family" else "Family") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (onDismiss == null) Text("This device becomes the family's admin. You add the kids' devices and invite the other parent.")
                 OutlinedTextField(name, { name = it.take(40) }, label = { Text("Family name") }, singleLine = true)
                 OutlinedTextField(admin, { admin = it.take(40) }, label = { Text("Your name") }, singleLine = true)
             }
@@ -760,11 +748,7 @@ private fun UpdateDialog(c: Controller, f: Family, k: Kid, r: AppRelease, onDone
         title = { Text("Family Kids ${r.version}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("A new version of Family Kids is out. ${k.name}'s device has $has.")
-                Dim(
-                    "The device downloads it from GitHub and installs it. Tablets set up as device owner update by " +
-                        "themselves; on others someone taps Update on the tablet the first time.",
-                )
+                Text("${k.name}'s device has $has.")
                 TextButton({ c.send(Mutation.SetAutoUpdate(true)); update(all.ifEmpty { listOf(k) }) }, contentPadding = PaddingValues(0.dp)) {
                     Text("Update all, and from now on by themselves")
                 }
@@ -795,8 +779,8 @@ private fun ParentsUpdate(r: AppRelease?) {
         Dim(
             when {
                 state.isNotEmpty() -> state
-                !allowed -> "To update from here, allow Family Parents to install apps. After the next update, later ones install by themselves."
-                else -> "This phone has ${dev.darkv.fedorafamily.hub.SelfUpdate.version(ctx)}. Android asks once; after that, updates install by themselves."
+                !allowed -> "Allow installing apps to update from here."
+                else -> "This phone has ${dev.darkv.fedorafamily.hub.SelfUpdate.version(ctx)}."
             },
         )
         if (!allowed) FilledTonalButton({ try { ctx.startActivity(dev.darkv.fedorafamily.hub.SelfUpdate.allowIntent(ctx)) } catch (_: Exception) {} }) { Text("Allow") }
@@ -816,21 +800,13 @@ private fun UpdatesPanel(c: Controller, f: Family) {
         Row(Modifier.clickable(enabled = c.admin) { c.send(Mutation.SetAutoUpdate(!f.autoUpdate)) }, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Update kids' devices by themselves", fontWeight = FontWeight.SemiBold)
-                Dim(
-                    if (f.autoUpdate) "A new Family Kids goes to every kid's device once it's out on GitHub."
-                    else "When a new Family Kids is out, ${if (c.admin) "you" else "the admin"} tap Update next to each kid's name.",
-                )
             }
             androidx.compose.material3.Switch(f.autoUpdate, { c.send(Mutation.SetAutoUpdate(it)) }, enabled = c.admin)
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Text("Family Parents on this phone", fontWeight = FontWeight.SemiBold)
         Dim(
-            "Version ${dev.darkv.fedorafamily.hub.SelfUpdate.version(ctx)}. " + when {
-                silent -> "New versions install by themselves."
-                allowed -> "The next update asks once; later ones install by themselves."
-                else -> "To update it from here, allow it to install apps."
-            },
+            "Version ${dev.darkv.fedorafamily.hub.SelfUpdate.version(ctx)}" + if (silent) " · updates by itself" else "",
         )
         if (!allowed)
             TextButton({ try { ctx.startActivity(dev.darkv.fedorafamily.hub.SelfUpdate.allowIntent(ctx)) } catch (_: Exception) {} }, contentPadding = PaddingValues(0.dp)) { Text("Allow installing apps") }

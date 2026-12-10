@@ -1129,4 +1129,27 @@ class FamilyTest {
         while (sum shr 16 != 0) sum = (sum and 0xffff) + (sum shr 16)
         assertEquals(0xffff, sum)
     }
+
+    @Test fun dnsServersAreTypedAsAddressesAndOlderDevicesStillGetAResolver() {
+        assertEquals(listOf("1.1.1.3", "1.0.0.3"), dev.darkv.fedorafamily.model.parseDns(" 1.1.1.3, 1.0.0.3 "))
+        assertEquals(listOf("2606:4700:4700::1113"), dev.darkv.fedorafamily.model.parseDns("2606:4700:4700::1113"))
+        assertEquals(emptyList<String>(), dev.darkv.fedorafamily.model.parseDns(""))
+        assertEquals(null, dev.darkv.fedorafamily.model.parseDns("family.cloudflare-dns.com"))
+        assertEquals(null, dev.darkv.fedorafamily.model.parseDns("1.1.1.300"))
+        assertEquals(null, dev.darkv.fedorafamily.model.parseDns("1::2::3"))
+
+        val before = dev.darkv.fedorafamily.model.WebRule(filter = true, resolver = dev.darkv.fedorafamily.model.Resolver.ADGUARD_FAMILY)
+        assertEquals(listOf("94.140.14.15", "94.140.15.16"), before.servers)
+        val mine = before.withDns(listOf("9.9.9.11"))
+        assertEquals(listOf("9.9.9.11"), mine.servers)
+        assertEquals(dev.darkv.fedorafamily.model.Resolver.NETWORK, before.withDns(emptyList()).resolver)
+        assertEquals(dev.darkv.fedorafamily.model.Resolver.CLEANBROWSING_FAMILY, before.withDns(listOf("185.228.168.168", "185.228.169.168")).resolver)
+
+        // A device from before the typed servers reads the rule without them, and a new one reads an old rule.
+        val text = dev.darkv.fedorafamily.net.json.encodeToString(dev.darkv.fedorafamily.model.WebRule.serializer(), mine)
+        val old = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        assertEquals(dev.darkv.fedorafamily.model.Resolver.ADGUARD_FAMILY, old.decodeFromString(dev.darkv.fedorafamily.model.WebRule.serializer(), text).resolver)
+        val fromOld = dev.darkv.fedorafamily.net.json.decodeFromString(dev.darkv.fedorafamily.model.WebRule.serializer(), """{"filter":true,"resolver":"CLEANBROWSING_FAMILY"}""")
+        assertEquals(listOf("185.228.168.168", "185.228.169.168"), fromOld.servers)
+    }
 }

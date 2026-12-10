@@ -88,6 +88,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun Dim(text: String, modifier: Modifier = Modifier, align: TextAlign? = null) {
+    if (text.isEmpty()) return
     Text(text, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, textAlign = align)
 }
 

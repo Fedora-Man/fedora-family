@@ -12,7 +12,8 @@ enum class YouTubeMode { OFF, MODERATE, STRICT }
 
 /**
  * Where the DNS filter sends the lookups it lets through: a public family resolver, which itself blocks adult content
- * and malware, or the network's own DNS. [servers] are the resolver's IPv4 addresses.
+ * and malware, or the network's own DNS. [servers] are the resolver's IPv4 addresses. Since 0.25 the parent types
+ * the servers instead ([WebRule.dns]); this stays for devices from before.
  */
 @Serializable
 enum class Resolver(val title: String, val servers: List<String>) {
@@ -40,7 +41,33 @@ data class WebRule(
     val filter: Boolean = false,
     val resolver: Resolver = Resolver.CLOUDFLARE_FAMILY,
     val homeOwn: Boolean = false,
-)
+    /** The DNS servers the parent typed; empty for the network's own. Null until set, and then [resolver]'s. */
+    val dns: List<String>? = null,
+) {
+    /** Where the filter sends the lookups it lets through; empty for the network's own DNS. */
+    val servers: List<String> get() = dns ?: resolver.servers
+
+    /**
+     * With [list] as the DNS servers. [resolver] goes along for devices from before [dns]: the matching one, the
+     * network's own for an empty list, or else as it was.
+     */
+    fun withDns(list: List<String>) = copy(
+        dns = list,
+        resolver = if (list.isEmpty()) Resolver.NETWORK else Resolver.entries.firstOrNull { it.servers == list } ?: resolver,
+    )
+}
+
+/** DNS servers typed by a parent, separated by commas or spaces: IP addresses only. Null if any isn't one. */
+fun parseDns(text: String): List<String>? {
+    val list = text.split(',', ' ', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    return list.takeIf { l -> l.size <= 4 && l.all(::isIpAddress) }
+}
+
+private val IPV4 = Regex("""((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)""")
+
+/** An IPv4 or IPv6 address written out, so using it needs no lookup. */
+fun isIpAddress(s: String) = IPV4.matches(s) ||
+    (s.count { it == ':' } in 2..7 && s.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' || it == ':' } && "::" !in s.replaceFirst("::", ""))
 
 /**
  * A site allowed or blocked for a kid, for good ([until] 0) or until then (epoch ms), such as for today. After a

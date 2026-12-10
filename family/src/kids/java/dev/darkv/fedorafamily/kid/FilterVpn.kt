@@ -107,7 +107,7 @@ class FilterVpn : VpnService() {
 
     /** The family resolver's addresses, or the network's own DNS. */
     private fun upstream(s: WebSetup): List<Pair<InetAddress, Network?>> =
-        s.rule.resolver.servers.mapNotNull { a -> try { InetAddress.getByName(a) to underlying() } catch (_: Exception) { null } }.ifEmpty { network() }
+        s.rule.servers.mapNotNull { a -> try { InetAddress.getByName(a) to underlying() } catch (_: Exception) { null } }.ifEmpty { network() }
 
     /** The network the device is on, under the VPN. */
     private fun underlying(): Network? {

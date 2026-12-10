@@ -107,10 +107,9 @@ fun RoutinesPage(c: Controller, f: Family, onBack: () -> Unit) {
         PageHeader("Routines and calendar", "", onBack)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Dim("A kind of day, such as School or Sick day, with its own hours, time and apps.")
             }
             item { SectionTitle("Calendar") }
-            if (coming.isEmpty()) item { Dim("Nothing planned. The usual week applies.") }
+            if (coming.isEmpty()) item { Dim("Nothing planned.") }
             items(coming, key = { it.id }) { p ->
                 val r = f.routine(p.routine)
                 Panel {
@@ -123,7 +122,7 @@ fun RoutinesPage(c: Controller, f: Family, onBack: () -> Unit) {
                     }
                     clashes(f, p).firstOrNull()?.let { o ->
                         Text(
-                            "Overlaps with ${f.routine(o.routine)?.title ?: "another plan"}. A plan for a kid alone goes first, otherwise the newer one.",
+                            "Overlaps with ${f.routine(o.routine)?.title ?: "another plan"}.",
                             color = Warn, fontSize = 14.sp,
                         )
                     }
@@ -212,10 +211,6 @@ private fun RoutineEditor(c: Controller, f: Family, r: Routine, onDone: () -> Un
                     Row(Modifier.fillMaxWidth().clickable { only = !only }, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Only these apps", fontWeight = FontWeight.SemiBold)
-                            Dim(
-                                if (only) "Only the apps allowed below can be used while the routine is on. Always allowed apps, such as the phone, stay usable."
-                                else "Apps follow their usual rules, except the ones you set below.",
-                            )
                         }
                         Switch(only, { only = it })
                     }
@@ -301,14 +296,13 @@ private fun PlanDialog(c: Controller, f: Family, onDone: () -> Unit) {
                         Text("to")
                         OutlinedButton({ picking = 4 }) { Text(clock(end % DAY_MIN).let { if (end == DAY_MIN) "24:00" else it }) }
                     }
-                    Dim("Its screen time covers this part of the day only.")
                 }
                 // Inside a window, the device is open where the window and the routine's own hours meet.
                 val opens = if (r == null) 0 else if (window) maxOf(start, r.day.open) else r.day.open
                 val locks = if (r == null) 0 else if (window) minOf(end, r.day.close) else r.day.close
                 if (error != null) Text(error, color = Warn, fontSize = 14.sp)
                 else if (r != null && window && locks <= opens)
-                    Text("${r.title} is open ${hoursText(r.day.open, r.day.close)}, so nothing of this part of the day would be open.", color = Warn, fontSize = 14.sp)
+                    Text("${r.title} is open ${hoursText(r.day.open, r.day.close)}, outside this window.", color = Warn, fontSize = 14.sp)
                 else if (r != null) Text(
                     "${r.title} for ${planKids(f, plan).let { if (it == "All kids") "all kids" else it }}, ${datesText(plan)}" +
                         (if (window) ", ${clock(start)}–${clock(end)}" else "") + ": " +

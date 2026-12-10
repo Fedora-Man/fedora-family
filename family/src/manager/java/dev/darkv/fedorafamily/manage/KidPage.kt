@@ -164,7 +164,7 @@ private fun TodayTab(c: Controller, f: Family, kid: Kid) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("👋 Guest mode is on", fontWeight = FontWeight.SemiBold)
-                        Dim("The time below is the guest's. ${kid.name}'s own day comes back when you turn it off.")
+                        Dim("The time below is the guest's.")
                     }
                     TextButton({ c.send(Mutation.SetGuest(kid.id, false)) }) { Text("Turn off") }
                 }
@@ -189,21 +189,19 @@ private fun TodayTab(c: Controller, f: Family, kid: Kid) {
         if (s != null && s.homeLost) item {
             Panel {
                 Text(
-                    "Family home is no longer this device's home screen: another launcher was made the default. Family Kids brings " +
-                        "Family home back whenever it opens, but to fix it open Family Kids on the device, For grown-ups, and tap " +
-                        "Use it under Family home screen. Setting the device up as device owner keeps Family home for good.",
+                    "Family home is no longer the home screen. On the device: Family Kids → For grown-ups → Family home screen → Use it.",
                     color = Warn, fontSize = 14.sp,
                 )
             }
         }
         unlimitedWarning(f, kid)?.let { w -> item { Panel { Text(w, color = Warn, fontSize = 14.sp) } } }
         if (s != null && !s.usageAccess) item {
-            Panel { Text("Usage access is off on this device, so time can't be counted and apps can't be blocked. Open Family Kids on it to fix this.", color = Warn) }
+            Panel { Text("Usage access is off on this device. Open Family Kids on it to fix it.", color = Warn) }
         } else if (s != null && !s.deviceOwner && !(s.overlay && s.guarded)) item {
             Panel {
                 Text(
-                    if (!s.overlay) "This device can't put its lock screen over other apps. Open Family Kids on it and allow \"Display over other apps\"."
-                    else "Family Kids can be uninstalled from this device. Open it there and allow \"Protect from removal\".",
+                    if (!s.overlay) "Allow \"Display over other apps\" in Family Kids on the device."
+                    else "Allow \"Protect from removal\" in Family Kids on the device.",
                     color = Warn, fontSize = 14.sp,
                 )
             }
@@ -260,10 +258,7 @@ private fun LockPanel(c: Controller, kid: Kid) {
     val open = openFor(kid, maxOf(now, System.currentTimeMillis()))
     if (open != null) Panel {
         Text("🔓 Open until ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(open.until))}", fontWeight = FontWeight.SemiBold)
-        Dim(
-            (if (open.byCode) "With an emergency code." else "Unlocked by a parent.") +
-                " Lock again and it goes back to " + (if (kid.locked) "your lock." else "its usual hours and time."),
-        )
+        Dim(if (open.byCode) "With an emergency code" else "Unlocked by a parent")
         Button({ act.lockAgain(kid) }) { Text("Lock again") }
     }
     else if (kid.locked) Button({ act.lock(kid, false) }) { Text("Unlock the device") }
@@ -275,13 +270,12 @@ private fun UnlockPanel(c: Controller, kid: Kid) {
     var coding by remember { mutableStateOf(false) }
     Panel {
         Text("Open outside its hours", fontWeight = FontWeight.SemiBold)
-        Dim("Opens ${kid.name}'s device for a while, even outside its hours. Blocked apps stay blocked.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (m in EMERGENCY_CHOICES) FilledTonalButton({ c.send(Mutation.UnlockFor(kid.id, m)) }) { Text(minutesText(m)) }
         }
         if (kid.secret.isNotEmpty()) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Dim("Device out of reach? Read ${kid.name} a one-time code. It works without a connection.")
+            Dim("For a device out of reach. Works offline.")
             OutlinedButton({ coding = true }) { Text("🆘 Emergency code") }
         }
     }
@@ -341,7 +335,6 @@ private fun SettingsTab(c: Controller, f: Family, kid: Kid, onBack: () -> Unit) 
         if (kid.secret.isNotEmpty()) item {
             Panel {
                 Text("For grown-ups on the device", fontWeight = FontWeight.SemiBold)
-                Dim("Opens Family Kids' own settings on ${kid.name}'s device, such as the hub's address.")
                 OutlinedButton({ grownUp = true }) { Text("Grown-up code") }
             }
         }
@@ -357,7 +350,6 @@ private fun SettingsTab(c: Controller, f: Family, kid: Kid, onBack: () -> Unit) 
                         TextButton({ renaming = true }) { Text("Rename") }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Dim("Removing releases the device: the rules stop and Family Kids can be uninstalled from it.")
                     TextButton({ removing = true }, contentPadding = PaddingValues(0.dp)) { Text("Remove ${kid.name} from the family", color = Warn) }
                 }
             }
@@ -400,10 +392,9 @@ private fun SettingsTab(c: Controller, f: Family, kid: Kid, onBack: () -> Unit) 
 @Composable
 private fun TimeTab(c: Controller, f: Family, kid: Kid) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = gap) {
-        item { Dim("The device opens and locks by itself at these hours.") }
         item {
             Panel {
-                if (kid.days == null) Dim("Same as the time for all kids. Changing a day here gives ${kid.name} their own hours.")
+                if (kid.days == null) Dim("Same as for all kids")
                 else {
                     Dim("${kid.name} has their own hours.")
                     TextButton({ c.send(Mutation.SetDays(kid.id, null)) }, contentPadding = PaddingValues(0.dp)) { Text("Use the time for all kids") }
@@ -413,7 +404,7 @@ private fun TimeTab(c: Controller, f: Family, kid: Kid) {
         item { Week(f.daysFor(kid), f.weekend) { c.send(Mutation.SetDays(kid.id, it)) } }
         item { LearnPanel(c, kid) }
         item {
-            Breaks(f.breaksFor(kid), if (kid.breaks == null) "Same as the breaks for all kids. Changing them here gives ${kid.name} their own." else "${kid.name} has their own breaks.",
+            Breaks(f.breaksFor(kid), if (kid.breaks == null) "Same as for all kids" else "${kid.name} has their own breaks.",
                 onFollow = if (kid.breaks != null) ({ c.send(Mutation.SetBreaks(kid.id, null)) }) else null,
             ) { c.send(Mutation.SetBreaks(kid.id, it)) }
         }
@@ -429,7 +420,6 @@ private fun TimeTab(c: Controller, f: Family, kid: Kid) {
 fun Breaks(rule: BreakRule, note: String, onFollow: (() -> Unit)? = null, onChange: (BreakRule) -> Unit) {
     Panel {
         Text("Breaks", fontWeight = FontWeight.SemiBold)
-        Dim("After this much screen time, the device locks for a short break.")
         Text("A break every", Modifier.padding(top = 6.dp))
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.compose.material3.FilterChip(!rule.on, { onChange(rule.copy(everyMin = 0)) }, { Text("No breaks") })
@@ -442,7 +432,7 @@ fun Breaks(rule: BreakRule, note: String, onFollow: (() -> Unit)? = null, onChan
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (m in BREAK_LENGTH_CHOICES) androidx.compose.material3.FilterChip(rule.breakMin == m, { onChange(rule.copy(breakMin = m)) }, { Text(minutesText(m)) })
             }
-            Dim("${minutesText(rule.breakMin)} break after every ${minutesText(rule.everyMin)} of screen time. A heads-up comes 2 minutes before.")
+            Dim("${minutesText(rule.breakMin)} break every ${minutesText(rule.everyMin)}")
         }
         Dim(note)
         if (onFollow != null) TextButton(onFollow, contentPadding = PaddingValues(0.dp)) { Text("Use the breaks for all kids") }
@@ -483,12 +473,10 @@ fun FamilyTimePage(c: Controller, f: Family, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         PageHeader("Time for all kids", "", onBack)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = gap) {
-            item { Dim("For every kid, unless a kid has their own hours under their Time tab.") }
             item { Week(f.days, f.weekend) { c.send(Mutation.SetDays(null, it)) } }
             item {
                 Panel {
                     Text("Weekend", fontWeight = FontWeight.SemiBold)
-                    Dim("The week starts the day after it. In a day's settings, \"Use for\" copies the day to the other school days or the other weekend days.")
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (w in WEEKEND_CHOICES) androidx.compose.material3.FilterChip(
                             f.weekend == w, { c.send(Mutation.SetWeekend(w)) }, { Text(daysText(w, w)) },
@@ -496,7 +484,7 @@ fun FamilyTimePage(c: Controller, f: Family, onBack: () -> Unit) {
                     }
                 }
             }
-            item { Breaks(f.breaks, "For every kid, unless the kid has their own breaks under their Time tab.") { c.send(Mutation.SetBreaks(null, it)) } }
+            item { Breaks(f.breaks, "") { c.send(Mutation.SetBreaks(null, it)) } }
             if (f.kids.isNotEmpty()) item { AskingPanel(c, f.kids, forAll = true) }
             val own = f.kids.filter { it.days != null }
             if (own.isNotEmpty()) item {
@@ -611,7 +599,7 @@ private fun EssentialsDialog(name: String, suggested: List<Pair<Essential, AppIn
         title = { Text("Essential apps") },
         text = {
             LazyColumn {
-                item { Dim("Apps on $name's device that look like a phone, clock, camera or prayer times. Ticked apps become Always allowed.") }
+                item { Dim("Ticked apps become Always allowed.") }
                 items(suggested, key = { it.second.pkg }) { (kind, a) ->
                     // The whole row ticks, not just the box.
                     Row(
@@ -657,12 +645,6 @@ private fun GuestTab(c: Controller, f: Family, kid: Kid) {
                     }
                     androidx.compose.material3.Switch(g.on, { c.send(Mutation.SetGuest(kid.id, it)) })
                 }
-                Dim(
-                    "For a friend or a sibling using ${kid.name}'s device. The guest gets ${kid.name}'s apps, except the ones " +
-                        "you change below, and the same hours. The guest's time is counted apart, and bonus time you give " +
-                        "while it is on is the guest's. ${kid.name}'s own time, rules and requests stay as they are and come back " +
-                        "when you turn it off. Only parents can turn it on or off.",
-                )
             }
         }
         item { SectionTitle("The guest's apps") }
@@ -772,7 +754,7 @@ private fun InstallTab(c: Controller, kid: Kid, note: String) {
                             Text((if (cmd.type == CommandType.UNINSTALL) "Uninstall " else "Install ") + cmd.label, fontWeight = FontWeight.SemiBold)
                             Dim(when {
                                 !kid.online -> "Starts when the device connects"
-                                cmd.type == CommandType.INSTALL_PLAY -> "Google Play is open on the device. Someone has to tap Install there."
+                                cmd.type == CommandType.INSTALL_PLAY -> "Waiting for Install on the device"
                                 else -> "In progress"
                             })
                         }
@@ -797,13 +779,7 @@ private fun InstallTab(c: Controller, kid: Kid, note: String) {
                 OutlinedTextField(play, { play = it }, Modifier.fillMaxWidth(), label = { Text("Google Play link") }, singleLine = true)
                 val id = playId(play)
                 Button({ c.send(Mutation.Install(kid.id, id!!, play = id)); play = "" }, enabled = id != null) { Text("Install on ${kid.name}'s device") }
-                Dim(
-                    when {
-                        play.isBlank() -> "The button works once a Google Play link is pasted."
-                        id == null -> "That isn't a Google Play link. It looks like https://play.google.com/store/apps/details?id=…"
-                        else -> "${kid.name}'s device opens this app in Google Play, and someone taps Install there."
-                    },
-                )
+                if (play.isNotBlank() && id == null) Text("Not a Google Play link.", color = Warn, fontSize = 14.sp)
             }
         }
         item {
@@ -815,7 +791,6 @@ private fun InstallTab(c: Controller, kid: Kid, note: String) {
             item {
                 Panel {
                     Text("From an APK file on this phone", fontWeight = FontWeight.SemiBold)
-                    Dim("For apps that aren't on Google Play. It's installed on ${kid.name}'s device.")
                     OutlinedButton({ pick.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }) { Text("Pick an APK file") }
                     if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.primary)
                 }
@@ -823,7 +798,6 @@ private fun InstallTab(c: Controller, kid: Kid, note: String) {
             item {
                 Panel {
                     Text("From an APK link", fontWeight = FontWeight.SemiBold)
-                    Dim("${kid.name}'s device downloads the APK from this address and installs it.")
                     OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("https://…/app.apk") }, singleLine = true)
                     val ok = url.trim().let { it.startsWith("https://") || it.startsWith("http://") }
                     OutlinedButton({
@@ -832,12 +806,6 @@ private fun InstallTab(c: Controller, kid: Kid, note: String) {
                     }, enabled = ok) { Text("Install") }
                 }
             }
-        }
-        item {
-            Dim(
-                "To uninstall an app, open it under Apps." +
-                    if (kid.status?.deviceOwner == false) " On this device, Android asks someone to confirm each install and uninstall with a tap." else "",
-            )
         }
     }
 }
@@ -857,7 +825,7 @@ fun FamilyAppsPage(c: Controller, f: Family, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         PageHeader("Apps for all kids", "", onBack)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            item { Dim("Apps without a rule are blocked, also anything newly installed, until you allow them.") }
+            item { Dim("New apps stay blocked until you allow them.") }
             item { OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search") }, singleLine = true) }
             item {
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -902,7 +870,6 @@ private fun RingPanel(c: Controller, kid: Kid) {
     val ringing = kid.ring?.let { maxOf(now, System.currentTimeMillis()) - it.at < RING_MINUTES * 60_000L } == true
     Panel {
         Text("🔔 Ring device", fontWeight = FontWeight.SemiBold)
-        Dim("Plays an alarm on ${kid.name}'s device for up to $RING_MINUTES minutes, even on silent.")
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Volume", Modifier.padding(end = 12.dp))
             androidx.compose.material3.Slider(volume, { volume = it }, Modifier.weight(1f), valueRange = 25f..100f, steps = 14)
@@ -938,11 +905,6 @@ fun AskingPanel(c: Controller, kids: List<Kid>, forAll: Boolean) {
             },
             color = if (off.isEmpty()) MaterialTheme.colorScheme.onSurface else Warn,
         )
-        Dim(
-            (if (kid != null) "${kid.name} can ask" else "Kids can ask") + " from the lock screen. After each ask without a yes, the next one " +
-                "waits longer: 5, 10, 20, 40, then 60 minutes. After you lock the device, asking waits $ASK_AFTER_LOCK_MIN minutes. " +
-                "Asking for apps and emergency codes aren't affected.",
-        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (off.isNotEmpty()) OutlinedButton({ send(0) }) { Text("Turn on") }
             if (off.size < kids.size || off.any { it.askOffUntil == Long.MAX_VALUE }) FilledTonalButton({
@@ -962,9 +924,7 @@ fun unlimitedWarning(f: Family, kid: Kid): String? {
     val days = unlimitedDays(f.daysFor(kid))
     if (!offline || days.isEmpty()) return null
     val names = dev.darkv.fedorafamily.ui.weekOrder(f.weekend).filter { it in days }.map { DAYS[it] }
-    return "${if (names.size > 1) names.dropLast(1).joinToString() + " and " + names.last() else names.single()} ${if (days.size == 1) "has" else "have"} no daily limit and ${if (days.size == 1) "is" else "are"} open all day. " +
-        "${kid.name}'s device keeps its rules when out of touch, so on ${if (days.size == 1) "that day" else "those days"} its time would be unlimited " +
-        "while it can't reach you. Set a daily time or hours under Time."
+    return "Offline, ${if (names.size > 1) names.dropLast(1).joinToString() + " and " + names.last() else names.single()} would have unlimited time. Set a daily time or hours under Time."
 }
 
 @Composable
@@ -980,10 +940,6 @@ private fun OfflinePanel(c: Controller, kid: Kid) {
                 else -> "Locks after ${minutesText(kid.offlineGraceMin)} out of touch"
             },
             fontWeight = FontWeight.SemiBold,
-        )
-        Dim(
-            if (free) "Your locks and changes reach the device only once it is back online."
-            else "If the device can't reach the family this long (airplane mode, Wi-Fi off, away from home), it locks, so your lock always gets through. It opens again once it's back in touch.",
         )
         if (!free) {
             Text("Lock after", fontWeight = FontWeight.SemiBold)
@@ -1028,7 +984,7 @@ private fun ScreenPanel(c: Controller, kid: Kid) {
 private fun LearnPanel(c: Controller, kid: Kid) {
     Panel {
         Text("Learn first", fontWeight = FontWeight.SemiBold)
-        Dim("Play and Watch apps open after this much time in Learn apps each day.")
+        Dim("Learn time before Play and Watch open")
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (m in listOf(0, 15, 30, 60)) androidx.compose.material3.FilterChip(
                 kid.learnFirst == m, { c.send(Mutation.SetKidScreen(kid.id, kid.style, kid.lang, m)) }, label = { Text(if (m == 0) "Off" else minutesText(m)) },
@@ -1045,8 +1001,8 @@ fun ChoresPage(c: Controller, f: Family, onBack: () -> Unit) {
         Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item { PageHeader("Tasks to earn time", "For all kids. Each can be done once a day.", onBack) }
-        if (f.chores.isEmpty()) item { Panel { Dim("No tasks yet. Add one, such as \"Tidy my room\" for 20 minutes.") } }
+        item { PageHeader("Tasks to earn time", "For all kids, once a day", onBack) }
+        if (f.chores.isEmpty()) item { Panel { Dim("No tasks yet.") } }
         items(f.chores.size) { i ->
             val ch = f.chores[i]
             Panel(Modifier.clickable { editing = ch }) {

@@ -124,11 +124,27 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
   now**. Other browsers stay blocked, as all apps are, unless you allow them.
 - **Filter every app (DNS).** Turn it on in the same place, for a device set up as device owner. A DNS filter on the
   device then blocks the sites you block in every app, and makes Google, Bing and DuckDuckGo use SafeSearch and
-  YouTube (the app too) use Restricted Mode. Other lookups go to a family resolver that blocks adult sites and
-  malware: Cloudflare for Families unless you pick CleanBrowsing Family, AdGuard Family or the network's own DNS.
-  It works at home, away and offline from the home hub, and the kid can't turn it off. If you already filter DNS
+  YouTube (the app too) use Restricted Mode. Other lookups go to the **DNS servers** you type, one or more IP
+  addresses separated by commas (up to four; IPv4 or IPv6, not names). Leave it empty to use the network's own DNS:
+  then only the sites you block are blocked. It starts with Cloudflare for Families. Some you can use:
+
+  | Service | Blocks | DNS servers |
+  |---|---|---|
+  | Cloudflare for Families | Adult sites and malware | `1.1.1.3, 1.0.0.3` |
+  | Cloudflare (malware only) | Malware | `1.1.1.2, 1.0.0.2` |
+  | CleanBrowsing Family | Adult sites, proxies and VPNs, mixed content; SafeSearch | `185.228.168.168, 185.228.169.168` |
+  | CleanBrowsing Adult | Adult sites; SafeSearch | `185.228.168.10, 185.228.169.11` |
+  | AdGuard Family | Adult sites, ads and trackers; SafeSearch | `94.140.14.15, 94.140.15.16` |
+  | Quad9 | Malware | `9.9.9.9, 149.112.112.112` |
+  | OpenDNS FamilyShield | Adult sites | `208.67.222.123, 208.67.220.123` |
+  | Your own (AdGuard Home, Pi-hole, NextDNS) | What you set there | its address, such as `192.168.1.2` |
+
+  The service sees the sites the device looks up; sites you allow go to the network's own DNS instead. A server on
+  your home network only answers at home, so away from home the device falls back to the network's own DNS. The
+  filter works at home, away and offline from the home hub, and the kid can't turn it off. If you already filter DNS
   at home, turn on **At home, use the home network's own filter**: on the network where your home hub answers,
-  Family steps aside. The kid's **Web** tab says whether the filter is on.
+  Family steps aside. The kid's **Web** tab says whether the filter is on. Kids' devices on Family Kids before 0.25
+  keep using one of the services they knew: the one matching what you typed, or the one picked before.
 - **Weekend.** Pick the family's weekend under **Time for all kids**: Friday and Saturday, Saturday and Sunday,
   Friday only, or Thursday and Friday. The week starts the day after it, and a day's settings can be copied to the
   other school days or the other weekend days.

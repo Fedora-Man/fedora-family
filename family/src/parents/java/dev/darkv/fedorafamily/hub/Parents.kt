@@ -158,15 +158,12 @@ private fun Page(content: @Composable () -> Unit) {
 @Composable
 private fun Welcome(onStart: () -> Unit, onJoin: () -> Unit) = Page {
     Text("Family Parents", Modifier.padding(top = 24.dp), fontSize = 30.sp, fontWeight = FontWeight.Bold)
-    Dim("Screen time and app rules for your kids' devices, set from your phone.")
     Panel {
         Text("New to Family?", fontWeight = FontWeight.SemiBold)
-        Dim("Start a family on this phone. You become its admin.")
         Button(onStart, Modifier.fillMaxWidth()) { Text("Start a new family") }
     }
     Panel {
         Text("The other parent", fontWeight = FontWeight.SemiBold)
-        Dim("Your partner already started the family? Join it with the invite code from their phone.")
         OutlinedButton(onJoin, Modifier.fillMaxWidth()) { Text("Join with an invite code") }
     }
 }
@@ -178,7 +175,7 @@ private fun Join(client: HubClient, conn: Conn, startOver: () -> Unit) {
     BackHandler(onBack = startOver)
     Page {
         Text("Join your family", Modifier.padding(top = 24.dp), fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Dim("On the admin's phone, tap Invite the other parent, then type the code it shows here.")
+        Dim("Type the invite code from the admin's phone.")
         Panel {
             OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Your name") }, singleLine = true)
             OutlinedTextField(
