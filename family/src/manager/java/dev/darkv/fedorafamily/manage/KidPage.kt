@@ -275,7 +275,7 @@ private fun UnlockPanel(c: Controller, kid: Kid) {
     var coding by remember { mutableStateOf(false) }
     Panel {
         Text("Open outside its hours", fontWeight = FontWeight.SemiBold)
-        Dim("Opens ${kid.name}'s device now for a while, also outside its hours, after the time is used up or during a break. Apps you blocked stay blocked.")
+        Dim("Opens ${kid.name}'s device for a while, even outside its hours. Blocked apps stay blocked.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (m in EMERGENCY_CHOICES) FilledTonalButton({ c.send(Mutation.UnlockFor(kid.id, m)) }) { Text(minutesText(m)) }
         }
@@ -305,8 +305,7 @@ private fun EmergencyDialog(kid: Kid, onClose: () -> Unit) {
                     for (m in EMERGENCY_CHOICES) androidx.compose.material3.FilterChip(minutes == m, { minutes = m }, { Text(minutesText(m)) })
                 }
                 Text(code.chunked(3).joinToString(" "), fontFamily = FontFamily.Monospace, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                Dim("On ${kid.name}'s device, tap 🆘 Emergency code on the lock screen and type it. It works once, if typed by $validTill. Settings opens too, for Wi-Fi or Bluetooth, until the time runs out. Other apps you blocked stay blocked.")
-                Dim("You'll see it in the activity once the device is back in touch. Locking the device ends it.")
+                Dim("On ${kid.name}'s device, tap 🆘 Emergency code on the lock screen and type it by $validTill. It works once.")
             }
         },
         confirmButton = { TextButton(onClose) { Text("Done") } },
@@ -342,7 +341,7 @@ private fun SettingsTab(c: Controller, f: Family, kid: Kid, onBack: () -> Unit) 
         if (kid.secret.isNotEmpty()) item {
             Panel {
                 Text("For grown-ups on the device", fontWeight = FontWeight.SemiBold)
-                Dim("Family Kids' own settings on ${kid.name}'s device, such as the hub's address, open only with a one-time code from here.")
+                Dim("Opens Family Kids' own settings on ${kid.name}'s device, such as the hub's address.")
                 OutlinedButton({ grownUp = true }) { Text("Grown-up code") }
             }
         }
@@ -374,7 +373,7 @@ private fun SettingsTab(c: Controller, f: Family, kid: Kid, onBack: () -> Unit) 
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(grownUpCode(kid.secret, minute).chunked(3).joinToString(" "), fontFamily = FontFamily.Monospace, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                    Dim("On ${kid.name}'s device, open Family Kids, tap For grown-ups and type it. It works once, if typed by $validTill, and opens the settings there for $GROWN_UP_MIN minutes. No connection is needed.")
+                    Dim("On ${kid.name}'s device, open Family Kids, tap For grown-ups and type it by $validTill. It works once.")
                 }
             },
             confirmButton = { TextButton({ grownUp = false }) { Text("Done") } },
@@ -401,7 +400,7 @@ private fun SettingsTab(c: Controller, f: Family, kid: Kid, onBack: () -> Unit) 
 @Composable
 private fun TimeTab(c: Controller, f: Family, kid: Kid) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = gap) {
-        item { Dim("The device opens and locks by itself at these hours, and locks earlier once the day's time is used up.") }
+        item { Dim("The device opens and locks by itself at these hours.") }
         item {
             Panel {
                 if (kid.days == null) Dim("Same as the time for all kids. Changing a day here gives ${kid.name} their own hours.")
@@ -430,7 +429,7 @@ private fun TimeTab(c: Controller, f: Family, kid: Kid) {
 fun Breaks(rule: BreakRule, note: String, onFollow: (() -> Unit)? = null, onChange: (BreakRule) -> Unit) {
     Panel {
         Text("Breaks", fontWeight = FontWeight.SemiBold)
-        Dim("After this much screen time, the device locks for a short break. Breaks don't use up screen time, and a pause of the same length away from the device counts as one.")
+        Dim("After this much screen time, the device locks for a short break.")
         Text("A break every", Modifier.padding(top = 6.dp))
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.compose.material3.FilterChip(!rule.on, { onChange(rule.copy(everyMin = 0)) }, { Text("No breaks") })
@@ -484,7 +483,7 @@ fun FamilyTimePage(c: Controller, f: Family, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         PageHeader("Time for all kids", "", onBack)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = pad, verticalArrangement = gap) {
-            item { Dim("Every kid's device opens and locks by itself at these hours, unless the kid has their own hours under their Time tab.") }
+            item { Dim("For every kid, unless a kid has their own hours under their Time tab.") }
             item { Week(f.days, f.weekend) { c.send(Mutation.SetDays(null, it)) } }
             item {
                 Panel {
@@ -612,7 +611,7 @@ private fun EssentialsDialog(name: String, suggested: List<Pair<Essential, AppIn
         title = { Text("Essential apps") },
         text = {
             LazyColumn {
-                item { Dim("Apps on $name's device that look like a phone, clock, camera or prayer times. Ticked apps become Always allowed: usable while the device is locked, and their time isn't counted. Calls can always be answered, whatever you pick.") }
+                item { Dim("Apps on $name's device that look like a phone, clock, camera or prayer times. Ticked apps become Always allowed.") }
                 items(suggested, key = { it.second.pkg }) { (kind, a) ->
                     // The whole row ticks, not just the box.
                     Row(
@@ -816,7 +815,7 @@ private fun InstallTab(c: Controller, kid: Kid, note: String) {
             item {
                 Panel {
                     Text("From an APK file on this phone", fontWeight = FontWeight.SemiBold)
-                    Dim("For apps that aren't on Google Play. The file is sent to ${kid.name}'s device and installed there.")
+                    Dim("For apps that aren't on Google Play. It's installed on ${kid.name}'s device.")
                     OutlinedButton({ pick.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }) { Text("Pick an APK file") }
                     if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.primary)
                 }
@@ -903,7 +902,7 @@ private fun RingPanel(c: Controller, kid: Kid) {
     val ringing = kid.ring?.let { maxOf(now, System.currentTimeMillis()) - it.at < RING_MINUTES * 60_000L } == true
     Panel {
         Text("🔔 Ring device", fontWeight = FontWeight.SemiBold)
-        Dim("Plays an alarm on ${kid.name}'s device for up to $RING_MINUTES minutes, also on silent, to find it. It reaches the device only while it's in touch.")
+        Dim("Plays an alarm on ${kid.name}'s device for up to $RING_MINUTES minutes, even on silent.")
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Volume", Modifier.padding(end = 12.dp))
             androidx.compose.material3.Slider(volume, { volume = it }, Modifier.weight(1f), valueRange = 25f..100f, steps = 14)
@@ -1029,7 +1028,7 @@ private fun ScreenPanel(c: Controller, kid: Kid) {
 private fun LearnPanel(c: Controller, kid: Kid) {
     Panel {
         Text("Learn first", fontWeight = FontWeight.SemiBold)
-        Dim("Play and Watch apps open after this much time in Learn apps each day. Put apps on shelves in their settings.")
+        Dim("Play and Watch apps open after this much time in Learn apps each day.")
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (m in listOf(0, 15, 30, 60)) androidx.compose.material3.FilterChip(
                 kid.learnFirst == m, { c.send(Mutation.SetKidScreen(kid.id, kid.style, kid.lang, m)) }, label = { Text(if (m == 0) "Off" else minutesText(m)) },

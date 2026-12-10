@@ -107,7 +107,7 @@ fun RoutinesPage(c: Controller, f: Family, onBack: () -> Unit) {
         PageHeader("Routines and calendar", "", onBack)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Dim("A routine is a kind of day, such as School or Sick day, with its own hours, time and apps. Put it on dates in the calendar, for all kids or some, for the whole day or part of it.")
+                Dim("A kind of day, such as School or Sick day, with its own hours, time and apps.")
             }
             item { SectionTitle("Calendar") }
             if (coming.isEmpty()) item { Dim("Nothing planned. The usual week applies.") }
@@ -301,7 +301,7 @@ private fun PlanDialog(c: Controller, f: Family, onDone: () -> Unit) {
                         Text("to")
                         OutlinedButton({ picking = 4 }) { Text(clock(end % DAY_MIN).let { if (end == DAY_MIN) "24:00" else it }) }
                     }
-                    Dim("Its screen time is for this part of the day only. Before and after it, the usual day applies with its own time.")
+                    Dim("Its screen time covers this part of the day only.")
                 }
                 // Inside a window, the device is open where the window and the routine's own hours meet.
                 val opens = if (r == null) 0 else if (window) maxOf(start, r.day.open) else r.day.open

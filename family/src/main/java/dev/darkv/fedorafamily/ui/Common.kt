@@ -32,6 +32,6 @@ fun HubAddress(client: HubClient) {
             host, { v -> host = v.trim(); client.update { it.copy(host = host) }; client.poke() }, Modifier.fillMaxWidth(),
             label = { Text("Hub address, as shown in Family Parents") }, singleLine = true,
         )
-        Dim("Both devices must be on the same Wi-Fi. For Bluetooth, pair this device with a parent's device in the system settings first.")
+        Dim("Both devices must be on the same Wi-Fi, or paired over Bluetooth.")
     }
 }

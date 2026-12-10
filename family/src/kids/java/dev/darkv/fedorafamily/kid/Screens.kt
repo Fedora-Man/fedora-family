@@ -332,7 +332,7 @@ class MainActivity : ComponentActivity() {
         val homeIntent = remember { d.homeIntent() }
 
         Text("Family Kids", Modifier.padding(top = 20.dp), fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Dim("A parent sets this device up: allow the items below, then ask to join. Once the admin or a parent approves, they decide which apps this device can use and for how long.")
+        Dim("A parent sets this device up: allow the items below, then ask to join.")
 
         SectionTitle("1 · Allow these on this device")
         Panel {
@@ -355,7 +355,7 @@ class MainActivity : ComponentActivity() {
                     try { askHome.launch(homeIntent) } catch (_: Exception) {}
                 }
                 if (!ready) {
-                    Dim("If Android says a setting is restricted, open this app's info page, tap the three dots at the top and choose \"Allow restricted settings\". Then come back and try again.")
+                    Dim("If Android says a setting is restricted: open this app's info, tap ⋮, choose \"Allow restricted settings\", and try again.")
                     TextButton({ open(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true) }) { Text("Open the app's info page") }
                 }
             }
@@ -531,7 +531,7 @@ class MainActivity : ComponentActivity() {
                 title = { Text("Leave family") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Normally the admin removes this device in Family Parents. If that device is gone, type the release code a parent has for this device.")
+                        Text("If the admin can't remove this device, type the release code a parent has for it.")
                         OutlinedTextField(code, { code = cleanCode(it).take(8); wrong = false }, label = { Text("Release code") }, singleLine = true, isError = wrong)
                     }
                 },

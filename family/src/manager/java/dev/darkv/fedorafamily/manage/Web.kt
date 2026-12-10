@@ -167,7 +167,7 @@ fun WebTab(c: Controller, f: Family, kid: Kid) {
             })
         }).sortedBy { it.first }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Dim("Family sets up Chrome on ${kid.name}'s device. Other browsers stay blocked, as other apps do, unless you allow them.") }
+        item { Dim("Family sets up Chrome on ${kid.name}'s device. Other browsers stay blocked unless you allow them.") }
         ownerNote(kid)?.let { n -> item { Text(n, color = Warn, fontSize = 14.sp) } }
         item {
             if (own) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -191,7 +191,7 @@ fun FamilyWebPage(c: Controller, f: Family, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         PageHeader("Websites for all kids", "", onBack)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { Dim("How Family sets up Chrome on every kid's device, unless a kid has their own settings under their Web tab. It needs the device set up as device owner.") }
+            item { Dim("Chrome on every kid's device, unless a kid has their own under their Web tab. Needs device owner.") }
             item { WebPanel(f.web) { c.send(Mutation.SetWeb(null, it)) } }
             val own = f.kids.filter { it.web != null }
             if (own.isNotEmpty()) item {

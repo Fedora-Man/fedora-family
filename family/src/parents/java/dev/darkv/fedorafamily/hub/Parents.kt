@@ -161,7 +161,7 @@ private fun Welcome(onStart: () -> Unit, onJoin: () -> Unit) = Page {
     Dim("Screen time and app rules for your kids' devices, set from your phone.")
     Panel {
         Text("New to Family?", fontWeight = FontWeight.SemiBold)
-        Dim("Start a family on this phone. You become its admin: you add the kids' devices and invite the other parent.")
+        Dim("Start a family on this phone. You become its admin.")
         Button(onStart, Modifier.fillMaxWidth()) { Text("Start a new family") }
     }
     Panel {
@@ -178,7 +178,7 @@ private fun Join(client: HubClient, conn: Conn, startOver: () -> Unit) {
     BackHandler(onBack = startOver)
     Page {
         Text("Join your family", Modifier.padding(top = 24.dp), fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Dim("On the admin's phone, open Family Parents and tap Invite the other parent. Then type the code it shows here. It joins at the home hub, or at the admin's phone if there is no home hub. Once joined, this phone keeps its own copy of the family and can control the kids' devices without the admin's phone.")
+        Dim("On the admin's phone, tap Invite the other parent, then type the code it shows here.")
         Panel {
             OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Your name") }, singleLine = true)
             OutlinedTextField(

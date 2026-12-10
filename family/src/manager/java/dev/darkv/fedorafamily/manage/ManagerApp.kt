@@ -355,7 +355,7 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
 
         item { SectionTitle("Kids") }
         if (f.kids.isEmpty()) item {
-            Panel { Dim("No kids yet. Install Family Kids on a kid's device, open it and tap Ask to join. The request shows up here to approve.") }
+            Panel { Dim("No kids yet. Open Family Kids on a kid's device and tap Ask to join.") }
         }
         items(f.kids, key = { "k" + it.id }) { k ->
             val now = rememberNow()
@@ -528,7 +528,7 @@ fun FamilyPage(c: Controller, f: Family, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { removeParent = null },
             title = { Text("Remove ${p?.name}?") },
-            text = { Text("Their device can no longer see or change anything. Each kid's device gets a new secret the next time it connects to this device, and from then on the removed device can't reach it either.") },
+            text = { Text("Their device can no longer see or change anything.") },
             confirmButton = { TextButton({ c.send(Mutation.RemoveParent(id)); removeParent = null }) { Text("Remove", color = Warn) } },
             dismissButton = { TextButton({ removeParent = null }) { Text("Keep") } },
         )
@@ -550,7 +550,7 @@ private fun HomeHubPanel(c: Controller, f: Family) {
     Panel {
         if (h == null) {
             Text("Add a home hub", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Dim("A home hub runs on a computer that is always on at home, such as a NAS. Kids' devices and both parents' devices connect to it, so the kids' devices stay in reach when you're out. Your devices take over while it is off.")
+            Dim("A computer always on at home, such as a NAS, that keeps the kids' devices in reach while you're out.")
             val text = connText(conn, "the home hub")
             if (text.isNotEmpty() && conn !is Conn.Idle) Text(text, color = if (conn is Conn.Failed) Warn else MaterialTheme.colorScheme.primary, fontSize = 14.sp)
             FilledTonalButton({ adding = true }) { Text("Add a home hub") }
@@ -603,7 +603,7 @@ private fun HomeHubPanel(c: Controller, f: Family) {
             title = { Text("Home hub addresses") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Where the devices look for it, first one first, separated by commas. Add a Tailscale address to reach it from your phone when you're out.")
+                    Text("Where devices look for the hub, in order, separated by commas.")
                     OutlinedTextField(list, { list = it }, singleLine = false)
                 }
             },
@@ -624,9 +624,7 @@ private fun HomeHubPanel(c: Controller, f: Family) {
             title = { Text("Away from home") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Kids' devices and parents' phones can reach the home hub over the internet, so rules, requests and time keep flowing when they're out.")
-                    Dim("Put the hub behind your own proxy (such as Caddy, Nginx Proxy Manager or Cloudflare Tunnel), sending WebSockets to the hub's port 47617. Or set PUBLIC_DOMAIN for the hub, and forward port 443 on the router to it: the hub then gets its own certificate. See the home hub guide.")
-                    Dim("Only devices already in the family get in this way, after a check made with their own secret. Joining and pairing stay on the home Wi-Fi.")
+                    Dim("The hub's internet address, for the family's devices when they're out. Setting it up is in the home hub guide.")
                     OutlinedTextField(
                         url, { url = it.trim() }, label = { Text("Address, such as wss://family.example.com") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
@@ -646,7 +644,7 @@ private fun HomeHubPanel(c: Controller, f: Family) {
     if (removing && h != null) AlertDialog(
         onDismissRequest = { removing = false },
         title = { Text("Remove the home hub?") },
-        text = { Text("It forgets the family and shows a new code to pair with. Each kid's device gets a new secret the next time it connects, since the home hub knew them all.") },
+        text = { Text("It forgets the family and shows a new code to pair with.") },
         confirmButton = { TextButton({ c.send(Mutation.RemoveHome(h.id)); removing = false }) { Text("Remove", color = Warn) } },
         dismissButton = { TextButton({ removing = false }) { Text("Keep") } },
     )
@@ -673,7 +671,7 @@ fun FamilySetup(f: Family, action: String, onDismiss: (() -> Unit)?, onBack: (()
         title = { Text(if (onDismiss == null) "Set up your family" else "Family") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (onDismiss == null) Text("This device becomes the family's admin. Kids' devices connect to it over your Wi-Fi or Bluetooth, and you can invite the other parent, whose device can then control the kids too.")
+                if (onDismiss == null) Text("This device becomes the family's admin. You add the kids' devices and invite the other parent.")
                 OutlinedTextField(name, { name = it.take(40) }, label = { Text("Family name") }, singleLine = true)
                 OutlinedTextField(admin, { admin = it.take(40) }, label = { Text("Your name") }, singleLine = true)
             }
