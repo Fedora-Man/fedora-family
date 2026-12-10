@@ -62,7 +62,7 @@ the connection chip in Family Parents.
 5. The tablet is now in the family. Family Kids greets the kid by name with the time left today, buttons to ask for
    more time, and tasks that earn time. Press Home: the **Family home screen** shows only the apps you allow, on
    shelves such as Learn, Watch and Create. The first time, the kid picks a buddy and a color, or a photo of their
-   own; you'll see it on your phone too.
+   own, and a world for the home screen such as Space or Jungle; you'll see the picture on your phone too.
 
 Every app starts out **blocked** until you allow it (step 4).
 

@@ -37,9 +37,10 @@ val Green = Color(0xFF2E7D6B)
 val Orange = Color(0xFFE0703A)
 val Warn = Color(0xFFC2410C)
 
+/** [dark] is the device's own dark mode unless a screen picks one, as the kid's Space world does. */
 @Composable
-fun FamilyTheme(accent: Color, content: @Composable () -> Unit) {
-    val scheme = if (isSystemInDarkTheme()) darkColorScheme(
+fun FamilyTheme(accent: Color, dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+    val scheme = if (dark) darkColorScheme(
         primary = lighten(accent), onPrimary = Color(0xFF10131A),
         primaryContainer = accent.copy(alpha = 0.35f).over(Color(0xFF14171C)), onPrimaryContainer = Color(0xFFE9EDF5),
         secondaryContainer = Color(0xFF2A303A), onSecondaryContainer = Color(0xFFE9EDF5),

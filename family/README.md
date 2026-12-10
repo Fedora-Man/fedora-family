@@ -199,6 +199,8 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
 
 - **Their picture**: a buddy (an animal and a color) or a photo from the device, picked by the kid on the Family home
   screen. The parents see it too.
+- **Their world**: the look of the Family home screen, also picked by the kid: Plain, Pastel, Space, Jungle or Candy,
+  or a picture of their own from the device behind the apps. The picture stays on the device.
 - **A greeting and the time left today**, with a heads-up 10 and 2 minutes before the time runs out (5 and 1 for an
   app with its own limit) and 2 minutes before a break.
 - **Big tiles** for the apps they may use, on shelves (Play, Learn, Watch, Create); apps whose time is used up

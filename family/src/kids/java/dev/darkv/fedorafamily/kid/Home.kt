@@ -58,6 +58,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.scale
@@ -100,7 +103,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 /**
- * The kid's buddy or photo, and color, on the home screen. It is the kid's own choice, made on the device; the parents'
+ * The kid's buddy or photo, color and world on the home screen, and a picture of their own behind the apps. It is the kid's own choice, made on the device; the parents'
  * app shows it too.
  */
 internal class Look(private val ctx: Context) {
@@ -113,12 +116,28 @@ internal class Look(private val ctx: Context) {
         private set
     var color by mutableIntStateOf(prefs.getInt("color", 0).coerceIn(COLORS.indices))
         private set
+    var world by mutableIntStateOf(prefs.getInt("world", 0).coerceIn(World.entries.indices))
+        private set
+    private val backgroundFile = java.io.File(ctx.filesDir, "background.jpg")
+    /** A picture the kid picked to show behind their apps, in place of the world's sky. It stays on the device. */
+    var background by mutableStateOf(loadBackground())
+        private set
+
+    /** Uses [jpeg] as the picture behind the apps, or the world's own sky again when null. */
+    fun setBackground(jpeg: ByteArray?) {
+        if (jpeg == null) backgroundFile.delete() else backgroundFile.writeBytes(jpeg)
+        background = loadBackground()
+    }
+
+    private fun loadBackground(): ImageBitmap? = try {
+        if (backgroundFile.exists()) BitmapFactory.decodeFile(backgroundFile.path)?.asImageBitmap() else null
+    } catch (_: Exception) { null }
     var chosen by mutableStateOf(prefs.getBoolean("chosen", false))
         private set
 
-    fun set(buddy: Int, color: Int) {
-        this.buddy = buddy; this.color = color; chosen = true
-        prefs.edit().putInt("buddy", buddy).putInt("color", color).putBoolean("chosen", true).apply()
+    fun set(buddy: Int, color: Int, world: Int = this.world) {
+        this.buddy = buddy; this.color = color; this.world = world; chosen = true
+        prefs.edit().putInt("buddy", buddy).putInt("color", color).putInt("world", world).putBoolean("chosen", true).apply()
         Engine.get(ctx).sendPicture()
     }
 
@@ -156,16 +175,7 @@ internal class Look(private val ctx: Context) {
          */
         fun shrink(ctx: Context, uri: android.net.Uri): ByteArray? = try {
             val src = ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) } ?: throw IllegalStateException()
-            val turn = try {
-                ctx.contentResolver.openInputStream(uri)!!.use {
-                    when (android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
-                        android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                        android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                        android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                        else -> 0
-                    }
-                }
-            } catch (_: Exception) { 0 }
+            val turn = turn(ctx, uri)
             val side = minOf(src.width, src.height)
             val m = android.graphics.Matrix().apply { if (turn != 0) postRotate(turn.toFloat()) }
             val square = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side, m, true)
@@ -179,6 +189,39 @@ internal class Look(private val ctx: Context) {
             }
             out
         } catch (_: Exception) { null }
+
+        /** How far a photo must be turned to stand the right way up, from what the camera wrote in it. */
+        private fun turn(ctx: Context, uri: android.net.Uri) = try {
+            ctx.contentResolver.openInputStream(uri)!!.use {
+                when (android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
+                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                    else -> 0
+                }
+            }
+        } catch (_: Exception) { 0 }
+
+        /**
+         * A picture from the device made the size of a screen for behind the apps: at most [BACKGROUND_MAX] pixels on
+         * its long side, turned the right way up, as a JPEG. Read at a reduced size first, so a camera photo doesn't
+         * fill the memory.
+         */
+        fun shrinkBackground(ctx: Context, uri: android.net.Uri): ByteArray? = try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= BACKGROUND_MAX) sample *= 2
+            val src = ctx.contentResolver.openInputStream(uri)!!.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            } ?: throw IllegalStateException()
+            val scale = minOf(1f, BACKGROUND_MAX.toFloat() / maxOf(src.width, src.height))
+            val m = android.graphics.Matrix().apply { postScale(scale, scale); turn(ctx, uri).let { if (it != 0) postRotate(it.toFloat()) } }
+            val out = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+            java.io.ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+        } catch (_: Exception) { null }
+
+        const val BACKGROUND_MAX = 1600
     }
 }
 
@@ -189,12 +232,66 @@ private val TILE_COLORS = listOf(
 )
 
 /**
+ * The world around the kid's apps, picked by the kid with their buddy: the background, the tiles' colors and a few
+ * faint pictures behind the apps. [dark] is null to follow the device, as Plain does. Kept by place, so add new ones
+ * at the end.
+ */
+internal enum class World(
+    val en: String, val ar: String, val emoji: String, val dark: Boolean?,
+    val sky: List<Color>?, val tiles: List<Color>, val tileText: Color, val decor: List<String>,
+) {
+    PLAIN("Plain", "عادي", "🏠", null, null, TILE_COLORS, Color(0xFF1F2430), emptyList()),
+    PASTEL(
+        "Pastel", "باستيل", "🌸", false, listOf(Color(0xFFFBE4F0), Color(0xFFE4EEFC)),
+        listOf(Color(0xFFFFD9E8), Color(0xFFD9ECFF), Color(0xFFE2F7DA), Color(0xFFFFF1C9), Color(0xFFE9DFFF), Color(0xFFD6F5F0)),
+        Color(0xFF1F2430), listOf("☁️", "🌸", "🦋", "🫧", "🌷", "☁️"),
+    ),
+    SPACE(
+        "Space", "الفضاء", "🚀", true, listOf(Color(0xFF0B1030), Color(0xFF231A55)),
+        listOf(Color(0xFF2B3A7A), Color(0xFF4A2F7A), Color(0xFF1E5A6E), Color(0xFF6B2D5C), Color(0xFF33407F), Color(0xFF2F5E8C)),
+        Color.White, listOf("⭐", "🪐", "🌙", "✨", "☄️", "⭐"),
+    ),
+    JUNGLE(
+        "Jungle", "الغابة", "🌴", false, listOf(Color(0xFFD5F0C8), Color(0xFFF4F0D4)),
+        listOf(Color(0xFFC6EBBC), Color(0xFFE6F2B6), Color(0xFFFFE2AE), Color(0xFFCBEBD8), Color(0xFFF0DCB6), Color(0xFFD4F0C6)),
+        Color(0xFF1F2A1C), listOf("🌿", "🦜", "🍃", "🐒", "🌴", "🍃"),
+    ),
+    CANDY(
+        "Candy", "الحلوى", "🍭", false, listOf(Color(0xFFFFDDEE), Color(0xFFFFF3D2)),
+        listOf(Color(0xFFFFC8E0), Color(0xFFFFE3A8), Color(0xFFD9CCFF), Color(0xFFBFF0E0), Color(0xFFFFD2C2), Color(0xFFC9E8FF)),
+        Color(0xFF2A1F2A), listOf("🍭", "🍬", "🧁", "🍩", "🍓", "🍬"),
+    ),
+}
+
+/** Where a world's pictures sit behind the apps: across and down the screen from -1 to 1, size and tilt. */
+private val DECOR_SPOTS = listOf(
+    Triple(-0.85f, 0.05f, 64), Triple(0.9f, -0.3f, 80), Triple(-0.7f, 0.45f, 56),
+    Triple(0.75f, 0.6f, 72), Triple(-0.3f, 0.9f, 88), Triple(0.3f, 0.2f, 48),
+)
+
+/** A world's faint pictures, fixed behind the apps while they scroll. */
+@Composable
+private fun Decor(world: World) {
+    if (world.decor.isEmpty()) return
+    Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
+        world.decor.zip(DECOR_SPOTS).forEachIndexed { i, (e, spot) ->
+            Text(
+                e, Modifier.align(androidx.compose.ui.BiasAlignment(spot.first, spot.second))
+                    .rotate(if (i % 2 == 0) -14f else 12f).alpha(if (world.dark == true) 0.35f else 0.2f),
+                fontSize = spot.third.sp,
+            )
+        }
+    }
+}
+
+/**
  * The kid's home screen: their buddy and a hello, how much time is left, and the apps open to them sorted into
  * Play, Learn, Watch and Create. Blocked apps aren't shown.
  */
 class HomeActivity : ComponentActivity() {
     private val icons = HashMap<String, ImageBitmap?>()
     private lateinit var pickPhoto: androidx.activity.result.ActivityResultLauncher<androidx.activity.result.PickVisualMediaRequest>
+    private lateinit var pickBackground: androidx.activity.result.ActivityResultLauncher<androidx.activity.result.PickVisualMediaRequest>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -208,14 +305,37 @@ class HomeActivity : ComponentActivity() {
                 runOnUiThread { if (jpeg != null) look.setPhoto(jpeg) }
             }.start()
         }
+        pickBackground = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) Thread {
+                val jpeg = Look.shrinkBackground(this, uri)
+                runOnUiThread { if (jpeg != null) look.setBackground(jpeg) }
+            }.start()
+        }
         setContent {
             val accent = Look.COLORS[look.color]
-            FamilyTheme(accent) {
+            val world = World.entries[look.world]
+            val dark = world.dark ?: isSystemInDarkTheme()
+            androidx.compose.runtime.SideEffect {
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark
+                }
+            }
+            FamilyTheme(accent, dark) {
                 val bg = MaterialTheme.colorScheme.background
                 Box(
-                    Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(lerp(bg, accent, 0.22f), bg, bg))),
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(world.sky?.let { listOf(lerp(it[0], accent, 0.12f), it[1]) } ?: listOf(lerp(bg, accent, 0.22f), bg, bg)),
+                    ),
                 ) {
-                    Box(Modifier.safeDrawingPadding()) { KidDirection { Home(engine, look) } }
+                    val picture = look.background
+                    if (picture != null) {
+                        Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        // A veil in the world's background color, thickest behind the greeting, so the words stay easy to read.
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(bg.copy(alpha = 0.8f), bg.copy(alpha = 0.45f), bg.copy(alpha = 0.3f)))))
+                    } else Decor(world)
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+                        Box(Modifier.safeDrawingPadding()) { KidDirection { Home(engine, look) } }
+                    }
                 }
             }
         }
@@ -292,7 +412,8 @@ class HomeActivity : ComponentActivity() {
             }
             items(visible, key = { it.pkg }) { a ->
                 val left = remember(minute, data.day.appSec[a.pkg]) { engine.appLeft(a.pkg) }
-                Tile(a.label, icon(a.pkg), TILE_COLORS[(a.pkg.hashCode() and 0x7fffffff) % TILE_COLORS.size], little, left = left) {
+                val world = World.entries[look.world]
+                Tile(a.label, icon(a.pkg), world.tiles[(a.pkg.hashCode() and 0x7fffffff) % world.tiles.size], little, world.tileText, left = left) {
                     engine.device.launchIntent(a.pkg)?.let {
                         try { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
                     }
@@ -303,7 +424,7 @@ class HomeActivity : ComponentActivity() {
                     Text(tx("📚 Open after learning", "📚 تفتح بعد التعلّم"), Modifier.padding(top = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
                 items(afterLearning, key = { "learn." + it.pkg }) { a ->
-                    Tile(a.label, icon(a.pkg), MaterialTheme.colorScheme.surfaceContainerHigh, little, asleep = "📚") {}
+                    Tile(a.label, icon(a.pkg), MaterialTheme.colorScheme.surfaceContainerHigh, little, MaterialTheme.colorScheme.onSurface, asleep = "📚") {}
                 }
             }
             if (resting.isNotEmpty() && shown == null) {
@@ -311,7 +432,7 @@ class HomeActivity : ComponentActivity() {
                     Text(tx("💤 Done for today", "💤 انتهى لليوم"), Modifier.padding(top = 8.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
                 items(resting, key = { "rest." + it.pkg }) { a ->
-                    Tile(a.label, icon(a.pkg), MaterialTheme.colorScheme.surfaceContainerHigh, little, asleep = "💤") {}
+                    Tile(a.label, icon(a.pkg), MaterialTheme.colorScheme.surfaceContainerHigh, little, MaterialTheme.colorScheme.onSurface, asleep = "💤") {}
                 }
             }
         }
@@ -472,7 +593,7 @@ class HomeActivity : ComponentActivity() {
 
     /** An app. [asleep] is the badge of an app that can't be opened now; [left] its own minutes left today, or -1. */
     @Composable
-    private fun Tile(label: String, icon: ImageBitmap?, color: Color, little: Boolean, asleep: String? = null, left: Int = -1, onClick: () -> Unit) {
+    private fun Tile(label: String, icon: ImageBitmap?, color: Color, little: Boolean, text: Color, asleep: String? = null, left: Int = -1, onClick: () -> Unit) {
         val press = remember { MutableInteractionSource() }
         val pressed by press.collectIsPressedAsState()
         val size by animateFloatAsState(if (pressed) 0.92f else 1f, label = "press")
@@ -492,7 +613,7 @@ class HomeActivity : ComponentActivity() {
                 }
                 if (!little) Text(
                     label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center, color = Color(0xFF1F2430).copy(alpha = if (dim) 0.5f else 1f),
+                    textAlign = TextAlign.Center, color = text.copy(alpha = if (dim) 0.5f else 1f),
                 )
             }
             // Its own time left, amber near the end.
@@ -520,8 +641,9 @@ class HomeActivity : ComponentActivity() {
     private fun BuddyPicker(look: Look, onDone: () -> Unit) {
         var buddy by remember { mutableIntStateOf(look.buddy) }
         var color by remember { mutableIntStateOf(look.color) }
+        var world by remember { mutableIntStateOf(look.world) }
         AlertDialog(
-            onDismissRequest = { look.set(buddy, color); onDone() },
+            onDismissRequest = { look.set(buddy, color, world); onDone() },
             title = { Text(tx("Pick your buddy", "اختر رفيقك"), fontWeight = FontWeight.Bold) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -562,9 +684,48 @@ class HomeActivity : ComponentActivity() {
                             )
                         }
                     }
+                    Text(tx("Your world", "عالمك"), fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        World.entries.forEachIndexed { i, w ->
+                            val sky = w.sky ?: listOf(Look.COLORS[color].copy(alpha = 0.25f), MaterialTheme.colorScheme.surfaceContainer)
+                            Column(
+                                Modifier.clip(RoundedCornerShape(16.dp)).clickable { world = i }.padding(4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box(
+                                    Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(Brush.verticalGradient(sky))
+                                        .border(if (i == world) 4.dp else 1.dp, if (i == world) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) { Text(w.emoji, fontSize = 28.sp) }
+                                Text(tx(w.en, w.ar), fontSize = 13.sp, fontWeight = if (i == world) FontWeight.Bold else FontWeight.Normal)
+                            }
+                        }
+                        val picture = look.background
+                        Column(
+                            Modifier.clip(RoundedCornerShape(16.dp)).clickable {
+                                pickBackground.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }.padding(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            val edge = Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).border(
+                                if (picture != null) 4.dp else 1.dp,
+                                if (picture != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp),
+                            )
+                            if (picture != null) Image(picture, null, edge, contentScale = ContentScale.Crop)
+                            else Box(edge.background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) { Text("🖼️", fontSize = 28.sp) }
+                            Text(tx("My picture", "صورتي"), fontSize = 13.sp, fontWeight = if (picture != null) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                    if (look.background != null) {
+                        Text(
+                            tx("Your picture shows behind your apps, with your world's colors.", "تظهر صورتك خلف تطبيقاتك بألوان عالمك."),
+                            fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton({ look.setBackground(null) }) { Text(tx("Remove my picture", "أزل صورتي")) }
+                    }
                 }
             },
-            confirmButton = { TextButton({ look.set(buddy, color); onDone() }) { Text(tx("That's me!", "هذا أنا!")) } },
+            confirmButton = { TextButton({ look.set(buddy, color, world); onDone() }) { Text(tx("That's me!", "هذا أنا!")) } },
         )
     }
 
