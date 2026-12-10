@@ -559,7 +559,8 @@ private fun HomeHubPanel(c: Controller, f: Family) {
                 Column(Modifier.weight(1f)) {
                     Text(h.name, fontWeight = FontWeight.SemiBold)
                     Dim(
-                        if (h.online) "Connected" + h.addresses.firstOrNull()?.let { " · $it" }.orEmpty()
+                        if (h.online && (conn as? Conn.Online)?.via == "Internet") "Connected over the internet · ${h.url.removePrefix("wss://")}"
+                        else if (h.online) "Connected" + h.addresses.firstOrNull()?.let { " · $it" }.orEmpty()
                         else "Out of reach. The parents' devices are the hubs until it's back.",
                     )
                 }

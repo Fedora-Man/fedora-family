@@ -16,6 +16,7 @@ import dev.darkv.fedorafamily.R
 import dev.darkv.fedorafamily.manage.Controller
 import dev.darkv.fedorafamily.model.Family
 import dev.darkv.fedorafamily.model.Mutation
+import dev.darkv.fedorafamily.net.Conn
 import dev.darkv.fedorafamily.net.DEFAULT_PORT
 import dev.darkv.fedorafamily.net.newId
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -157,6 +158,7 @@ class HubController(private val ctx: Context) : Controller {
         val otherOnline = if (hub.isAdmin) other?.online == true else f?.adminId?.let { hub.isConnected(it) } == true
         val h = f?.home
         val here = when {
+            h != null && h.online && (hub.home.conn.value as? Conn.Online)?.via == "Internet" -> "Home hub connected over the internet"
             h != null && h.online -> "Home hub connected"
             else -> {
                 val a = hub.addresses()

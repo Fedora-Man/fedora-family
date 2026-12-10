@@ -120,7 +120,8 @@ class MainActivity : ComponentActivity() {
 private fun Admin(c: HubController, startOver: () -> Unit) {
     val family by c.family.collectAsStateWithLifecycle()
     val connected by c.hub.connected.collectAsStateWithLifecycle()
-    LaunchedEffect(connected, family?.parents, family?.home) { c.refreshLink() }
+    val homeConn by c.homeConn.collectAsStateWithLifecycle()
+    LaunchedEffect(connected, family?.parents, family?.home, homeConn) { c.refreshLink() }
     ManagerApp(c)
     if (family?.name.isNullOrEmpty())
         FamilySetup(family ?: Family(), "Start", null, onBack = startOver) { name, admin -> c.send(Mutation.RenameFamily(name, admin)) }
@@ -133,7 +134,8 @@ private fun Parent(c: HubController, startOver: () -> Unit) {
     val conn by client.conn.collectAsStateWithLifecycle()
     val family by c.family.collectAsStateWithLifecycle()
     val connected by c.hub.connected.collectAsStateWithLifecycle()
-    LaunchedEffect(connected, family?.admin, family?.home, conn) {
+    val homeConn by c.homeConn.collectAsStateWithLifecycle()
+    LaunchedEffect(connected, family?.admin, family?.home, conn, homeConn) {
         // Until the family has come from the admin's device, the screens show what the connection is doing.
         if (family == null) c.link.value = connText(conn).ifEmpty { "Getting the family from the admin's device…" }
         else c.refreshLink()
