@@ -330,26 +330,37 @@ class Device(private val ctx: Context) {
         }
     }
 
-    /** Makes exactly [blocked] unusable: their icons grey out and they can't be opened. */
+    /** Makes exactly [blocked] unusable: most are suspended (greyed out); any Android refuses to suspend are hidden. */
     private var cannotSuspend = emptySet<String>()
+    private var hidden = emptySet<String>()
 
     fun suspend(blocked: Set<String>) {
         if (!owner) return
         if (!suspendedKnown) {
-            // After a restart, start from what is really suspended.
-            suspended = apps().map { it.pkg }.filter { try { dpm.isPackageSuspended(admin, it) } catch (_: Exception) { false } }.toSet()
+            // After a restart, start from what is really suspended or hidden.
+            val mine = apps().map { it.pkg }
+            suspended = mine.filter { try { dpm.isPackageSuspended(admin, it) } catch (_: Exception) { false } }.toSet()
+            hidden = mine.filter { try { dpm.isApplicationHidden(admin, it) } catch (_: Exception) { false } }.toSet()
             suspendedKnown = true
         }
         // Apps Android won't suspend (the dialer, for one) aren't tried again on every check.
         val want = blocked - cannotSuspend
-        if (want == suspended) return
-        try {
+        if (want != suspended) try {
             val free = (suspended - want).toTypedArray()
             if (free.isNotEmpty()) dpm.setPackagesSuspended(admin, free, false)
             val add = (want - suspended).toTypedArray()
             val failed = if (add.isNotEmpty()) dpm.setPackagesSuspended(admin, add, true).toSet() else emptySet()
             cannotSuspend = cannotSuspend + failed
             suspended = want - failed
+        } catch (_: Exception) {
+        }
+        // Google Play refuses to suspend; as device owner we hide it (and any other such app) instead, so it can't be
+        // opened. Hidden apps come back the moment they are allowed again, e.g. while a parent's Play install runs.
+        val hide = blocked intersect cannotSuspend
+        if (hide != hidden) try {
+            for (p in hidden - hide) dpm.setApplicationHidden(admin, p, false)
+            val added = (hide - hidden).filter { dpm.setApplicationHidden(admin, it, true) }
+            hidden = (hidden intersect hide) + added
         } catch (_: Exception) {
         }
     }
