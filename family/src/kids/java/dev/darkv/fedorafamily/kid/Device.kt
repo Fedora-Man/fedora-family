@@ -334,6 +334,9 @@ class Device(private val ctx: Context) {
     private var cannotSuspend = emptySet<String>()
     private var hidden = emptySet<String>()
 
+    /** Apps hidden here (those Android won't suspend). The engine keeps them in its app list so they stay blocked. */
+    val hiddenApps: Set<String> get() = hidden
+
     fun suspend(blocked: Set<String>) {
         if (!owner) return
         if (!suspendedKnown) {
