@@ -156,11 +156,20 @@ class Device(private val ctx: Context) {
     fun apps(): List<AppInfo> {
         val pm = ctx.packageManager
         val phone = dialer
-        return (launchers(Intent.CATEGORY_LAUNCHER) + launchers(Intent.CATEGORY_LEANBACK_LAUNCHER))
+        fun info(a: ApplicationInfo) =
+            AppInfo(a.packageName, a.loadLabel(pm).toString(), a.flags and ApplicationInfo.FLAG_SYSTEM != 0, a.packageName == phone, guessGroup(a))
+        val launcher = (launchers(Intent.CATEGORY_LAUNCHER) + launchers(Intent.CATEGORY_LEANBACK_LAUNCHER))
             .map { it.activityInfo.applicationInfo }.distinctBy { it.packageName }.filter { it.packageName != self }
-            .map {
-                AppInfo(it.packageName, it.loadLabel(pm).toString(), it.flags and ApplicationInfo.FLAG_SYSTEM != 0, it.packageName == phone, guessGroup(it))
-            }
+        // Apps we hid (Google Play and such, which Android won't suspend) drop out of the launcher query. We only ever
+        // hide apps that were launchable, so add them back, or they'd vanish from the parents' list and the blocked set.
+        val hidden = if (!owner) emptyList() else try {
+            pm.getInstalledApplications(PackageManager.MATCH_UNINSTALLED_PACKAGES)
+                .filter { it.packageName != self && launcher.none { l -> l.packageName == it.packageName } }
+                .filter { try { dpm.isApplicationHidden(admin, it.packageName) } catch (_: Exception) { false } }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return (launcher + hidden).map(::info)
     }
 
     /** A first guess at where an app goes on the kid's home screen, from the category the app gives itself. */
@@ -333,9 +342,6 @@ class Device(private val ctx: Context) {
     /** Makes exactly [blocked] unusable: most are suspended (greyed out); any Android refuses to suspend are hidden. */
     private var cannotSuspend = emptySet<String>()
     private var hidden = emptySet<String>()
-
-    /** Apps hidden here (those Android won't suspend). The engine keeps them in its app list so they stay blocked. */
-    val hiddenApps: Set<String> get() = hidden
 
     fun suspend(blocked: Set<String>) {
         if (!owner) return

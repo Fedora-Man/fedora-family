@@ -207,6 +207,7 @@ fun statusLine(f: Family, kid: Kid): String {
     val now = System.currentTimeMillis()
     val open = openFor(kid, now)
     val state = when {
+        kid.forcedOpen -> "Open · until you lock it"
         open != null -> (if (open.byCode) "Opened with an emergency code" else "Unlocked by a parent") +
             " until ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(open.until))} · $usedText"
         kid.locked -> "Locked by a parent"
@@ -376,10 +377,23 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
                     val tight = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                     FilledTonalButton({ act.bonus(k, 15) }, contentPadding = tight) { Text("+15 min", maxLines = 1, softWrap = false) }
                     FilledTonalButton({ act.bonus(k, 30) }, contentPadding = tight) { Text("+30 min", maxLines = 1, softWrap = false) }
-                    // While it is open for a while (by a parent or an emergency code), the button ends that.
+                    // Unlock opens the device until a parent locks it again, whatever its rules say; Lock shuts it.
                     val open = openFor(k, maxOf(now, System.currentTimeMillis())) != null
-                    OutlinedButton({ if (open) act.lockAgain(k) else act.lock(k, !k.locked) }, contentPadding = tight) {
-                        Text(if (open) "Lock again" else if (k.locked) "Unlock" else "Lock now", maxLines = 1, softWrap = false)
+                    val lockedNow = k.locked || k.status?.locked == true
+                    OutlinedButton({
+                        when {
+                            k.forcedOpen -> act.lock(k, true)
+                            open -> act.lockAgain(k)
+                            lockedNow -> act.forceOpen(k)
+                            else -> act.lock(k, true)
+                        }
+                    }, contentPadding = tight) {
+                        Text(when {
+                            k.forcedOpen -> "Lock now"
+                            open -> "Lock again"
+                            lockedNow -> "Unlock"
+                            else -> "Lock now"
+                        }, maxLines = 1, softWrap = false)
                     }
                 }
             }

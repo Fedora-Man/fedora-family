@@ -40,6 +40,7 @@ private fun Family.kidPolicy(kid: Kid) = KidPolicy(
     grants = kid.grants,
     commands = kid.commands,
     locked = kid.locked,
+    forcedOpen = kid.forcedOpen,
     wishes = kid.wishes,
     groups = groups,
     homes = home?.addresses.orEmpty(),
@@ -172,6 +173,8 @@ fun grantDay(days: List<DayRule>, today: String, nowMs: Long, zone: ZoneId = Zon
 
 fun evaluate(policy: KidPolicy, state: DayState, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): Verdict {
     if (policy.locked) return Verdict(Reason.PARENT)
+    // A parent opened the device until they lock it again: it beats the hours, the day's time and breaks.
+    if (policy.forcedOpen) return Verdict(Reason.OPEN)
     @Suppress("NAME_SHADOWING") val policy = policy.active(nowMs, zone)
     val kd = kidDay(policy.days, nowMs, zone)
     val today = kd.date
@@ -290,6 +293,8 @@ sealed class Mutation {
     /** [label] names the app in the log; the hub fills it in. */
     @Serializable data class AddBonus(val kid: String, val minutes: Int, val pkg: String? = null, val label: String = "") : Mutation()
     @Serializable data class SetLocked(val kid: String, val locked: Boolean) : Mutation()
+    /** Opens the kid's device until a parent locks it again, whatever its hours, time and breaks say. */
+    @Serializable data class ForceOpen(val kid: String, val open: Boolean) : Mutation()
     /** Ends an emergency unlock on the kid's device: codes made before now stop working. Also ends an [UnlockFor]. */
     @Serializable data class EndCodes(val kid: String) : Mutation()
     /** Opens the kid's device for [minutes] whatever its hours, time, breaks or a parent's lock say. After that, they hold again. */
@@ -511,8 +516,13 @@ fun Family.apply(
         }
         is Mutation.SetLocked -> withKid(m.kid) {
             if (it.locked == m.locked) it
-            else if (m.locked) it.copy(locked = true, lockedAt = now, codesEnd = codesEndAt(now), unlockUntil = 0).logged(now, "$who locked the device")
+            else if (m.locked) it.copy(locked = true, forcedOpen = false, lockedAt = now, codesEnd = codesEndAt(now), unlockUntil = 0).logged(now, "$who locked the device")
             else it.copy(locked = false).logged(now, "$who unlocked the device")
+        }
+        is Mutation.ForceOpen -> withKid(m.kid) {
+            if (it.forcedOpen == m.open) it
+            else if (m.open) it.copy(forcedOpen = true, locked = false).logged(now, "$who opened the device until they lock it again")
+            else it.copy(forcedOpen = false).logged(now, "$who ended the open: the device is back to its schedule")
         }
         is Mutation.EndCodes -> withKid(m.kid) { it.copy(codesEnd = codesEndAt(now), unlockUntil = 0).logged(now, "$who ended the unlock: the device is back to its usual rules") }
         is Mutation.UnlockFor -> if (m.minutes !in 1..24 * 60) this else withKid(m.kid) {

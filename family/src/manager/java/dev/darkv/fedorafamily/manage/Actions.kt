@@ -40,6 +40,18 @@ class Actions(private val c: Controller, private val snack: SnackbarHostState, p
         show("${kid.name}'s device is back to its usual rules", null)
     }
 
+    /** Opens the device until a parent locks it again, whatever its hours, time and breaks say. */
+    fun forceOpen(kid: Kid) {
+        c.send(Mutation.ForceOpen(kid.id, true))
+        show("Opened ${kid.name}'s device until you lock it") { c.send(Mutation.ForceOpen(kid.id, false)) }
+    }
+
+    /** Ends a parent's open or lock: the device goes back to its own schedule. */
+    fun backToSchedule(kid: Kid) {
+        if (kid.forcedOpen) c.send(Mutation.ForceOpen(kid.id, false)) else c.send(Mutation.SetLocked(kid.id, false))
+        show("${kid.name}'s device is back to its schedule", null)
+    }
+
     private fun show(text: String, undo: (() -> Unit)?) {
         scope.launch {
             snack.currentSnackbarData?.dismiss()

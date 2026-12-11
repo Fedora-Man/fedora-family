@@ -283,9 +283,7 @@ class Engine private constructor(private val ctx: Context) {
         if (now - appsAt > 60_000) {
             appsAt = now
             val all = device.apps()
-            // Apps we hid (Google Play and such, which Android won't suspend) drop out of the launcher list, so keep
-            // them here or they'd fall out of the blocked set, get un-hidden, and flicker in and out.
-            launchable = all.map { it.pkg }.toSet() + device.hiddenApps
+            launchable = all.map { it.pkg }.toSet()
             guessed = all.associate { it.pkg to it.group }
             essential = device.essential()
             settingsApps = device.settings()

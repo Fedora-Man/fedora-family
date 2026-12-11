@@ -256,13 +256,30 @@ private fun LockPanel(c: Controller, kid: Kid) {
     val act = LocalActions.current
     val now = rememberNow()
     val open = openFor(kid, maxOf(now, System.currentTimeMillis()))
-    if (open != null) Panel {
-        Text("🔓 Open until ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(open.until))}", fontWeight = FontWeight.SemiBold)
-        Dim(if (open.byCode) "With an emergency code" else "Unlocked by a parent")
-        Button({ act.lockAgain(kid) }) { Text("Lock again") }
+    when {
+        // A parent opened it until they lock it again, whatever its rules say.
+        kid.forcedOpen -> Panel {
+            Text("🔓 Open until you lock it", fontWeight = FontWeight.SemiBold)
+            Dim("Whatever its hours, time and breaks say")
+            Button({ act.lock(kid, true) }) { Text("Lock the device now") }
+            OutlinedButton({ act.backToSchedule(kid) }) { Text("Back to its schedule") }
+        }
+        // Open for a while, by a parent or an emergency code.
+        open != null -> Panel {
+            Text("🔓 Open until ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(open.until))}", fontWeight = FontWeight.SemiBold)
+            Dim(if (open.byCode) "With an emergency code" else "Unlocked by a parent")
+            Button({ act.lockAgain(kid) }) { Text("Lock again") }
+        }
+        // Locked by a parent: open it until they lock again, or send it back to its schedule.
+        kid.locked -> Panel {
+            Button({ act.forceOpen(kid) }) { Text("Unlock the device") }
+            OutlinedButton({ act.backToSchedule(kid) }) { Text("Back to its schedule") }
+        }
+        // Locked by its own rules (hours, time, a break): open it until a parent locks it again.
+        kid.status?.locked == true -> Button({ act.forceOpen(kid) }) { Text("Unlock the device") }
+        // Usable now: a parent can lock it.
+        else -> OutlinedButton({ act.lock(kid, true) }) { Text("Lock the device now") }
     }
-    else if (kid.locked) Button({ act.lock(kid, false) }) { Text("Unlock the device") }
-    else OutlinedButton({ act.lock(kid, true) }) { Text("Lock the device now") }
 }
 
 @Composable

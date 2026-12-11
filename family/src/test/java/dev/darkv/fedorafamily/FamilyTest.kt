@@ -105,6 +105,13 @@ class FamilyTest {
         assertEquals(Reason.PARENT, evaluate(policy.copy(locked = true), DayState(), at(12), zone).reason)
     }
 
+    @Test fun forcedOpenBeatsEveryRule() {
+        // Outside its hours (3am) and over the day's limit, a parent's force-open still opens it.
+        assertEquals(Reason.OPEN, evaluate(policy.copy(forcedOpen = true), DayState(today, 200 * 60), at(3), zone).reason)
+        // A parent lock still wins over a force-open.
+        assertEquals(Reason.PARENT, evaluate(policy.copy(forcedOpen = true, locked = true), DayState(), at(3), zone).reason)
+    }
+
     @Test fun bonusExtendsLimit() {
         val p = policy.copy(grants = listOf(Grant("g1", today, 30)))
         val s = applyGrants(p, DayState(today, 120 * 60), at(12), zone)

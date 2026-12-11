@@ -181,6 +181,8 @@ data class Kid(
     val codesEnd: Long = 0,
     /** A parent opened the device until then (epoch ms), whatever its hours, time and breaks say. */
     val unlockUntil: Long = 0,
+    /** A parent opened the device until they lock it again, whatever its hours, time and breaks say. */
+    val forcedOpen: Boolean = false,
     /** When a parent last locked the device (epoch ms). */
     val lockedAt: Long = 0,
     /** When the kid last asked for more time (epoch ms), and how many asks lately went without a yes: see [askOpensAt]. */
@@ -310,6 +312,8 @@ data class KidPolicy(
     val grants: List<Grant> = emptyList(),
     val commands: List<Command> = emptyList(),
     val locked: Boolean = false,
+    /** See [Kid.forcedOpen]. */
+    val forcedOpen: Boolean = false,
     /** The apps the kid asked for that wait for a parent. */
     val wishes: List<AppWish> = emptyList(),
     val groups: Map<String, AppGroup> = emptyMap(),
