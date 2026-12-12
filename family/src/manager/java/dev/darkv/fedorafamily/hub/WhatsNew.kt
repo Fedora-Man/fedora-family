@@ -91,6 +91,7 @@ object WhatsNew {
      * Remembers what the kids' devices run: all of them once the parent has looked at What's new, and otherwise only
      * a kid seen for the first time, so a device that joins doesn't show as updated.
      */
+    @Synchronized
     fun seeKids(ctx: Context, list: List<Kid>, all: Boolean) {
         val seen = kidsSeen(ctx).value
         val fresh = list.mapNotNull { k ->

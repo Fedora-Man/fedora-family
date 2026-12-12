@@ -242,8 +242,6 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
     val release by c.kidsRelease.collectAsStateWithLifecycle()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val seen by dev.darkv.fedorafamily.hub.WhatsNew.kidsSeen(ctx).collectAsStateWithLifecycle()
-    // A kid's device seen for the first time is where "updated" counts from.
-    androidx.compose.runtime.LaunchedEffect(f.kids.map { it.status?.version }) { dev.darkv.fedorafamily.hub.WhatsNew.seeKids(ctx, f.kids, all = false) }
     val act = LocalActions.current
     var details by remember { mutableStateOf(false) }
     var updateFor by remember { mutableStateOf<Kid?>(null) }

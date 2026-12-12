@@ -95,12 +95,15 @@ class HubService : Service() {
         if (watching == null) watching = scope.launch { hub.kidsRelease.collect { SelfUpdate.maybeAuto(this@HubService, it) } }
         // Registers with the push app, or drops the registration, as the admin's choice for notifications away from home says.
         if (pushing == null) pushing = scope.launch { hub.family.collect { if (it != null) UnifiedPush.sync(this@HubService, hub) } }
+        // A kid's device seen for the first time is where its "Updated" counts from, whether or not the app is open.
+        if (kidsSeen == null) kidsSeen = scope.launch { hub.family.collect { if (it != null) WhatsNew.seeKids(this@HubService, it.kids, all = false) } }
         return START_STICKY
     }
 
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
     private var watching: kotlinx.coroutines.Job? = null
     private var pushing: kotlinx.coroutines.Job? = null
+    private var kidsSeen: kotlinx.coroutines.Job? = null
 
     override fun onDestroy() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
