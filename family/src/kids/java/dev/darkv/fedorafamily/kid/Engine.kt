@@ -870,6 +870,10 @@ class Engine private constructor(private val ctx: Context) {
                 session.fsync(out)
             }
             apk.delete()
+            // Play Protect may stop the install to show "App scan recommended", which belongs to Google Play: keep Google
+            // Play free meanwhile, or the lock screen covers it and the install fails. A device owner keeps Google Play
+            // hidden instead, and its installs go through without that.
+            if (!device.owner) promptUntil = KidClock.now() + 3 * 60_000
             session.commit(sender(c.id))
         } catch (_: Retry) {
             // The connection dropped. The command comes again with the next policy.

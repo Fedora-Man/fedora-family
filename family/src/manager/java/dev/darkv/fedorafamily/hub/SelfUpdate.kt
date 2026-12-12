@@ -126,22 +126,22 @@ object SelfUpdate {
         state.value = "Couldn't update: $why"
     }
 
-    /** Android wants a tap: open its prompt, or, while the app isn't on screen, say so in a notification. */
+    /**
+     * Android wants a tap: open its prompt, and say so in a notification too. While the app isn't on screen, Android
+     * blocks the prompt without an error (background activity launch), so the notification is what the parent sees.
+     */
     fun ask(ctx: Context, prompt: Intent) {
         busy = false
         state.value = ""
         prompt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            ctx.startActivity(prompt)
-        } catch (_: Exception) {
-            val nm = ctx.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel("update", "Updates", NotificationManager.IMPORTANCE_DEFAULT))
-            nm.notify(
-                9, Notification.Builder(ctx, "update").setSmallIcon(R.drawable.ic_notification)
-                    .setContentTitle("A new Family Parents is ready").setContentText("Tap to update.")
-                    .setContentIntent(PendingIntent.getActivity(ctx, 9, prompt, PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).build(),
-            )
-        }
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("update", "Updates", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.notify(
+            9, Notification.Builder(ctx, "update").setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("A new Family Parents is ready").setContentText("Tap to update.")
+                .setContentIntent(PendingIntent.getActivity(ctx, 9, prompt, PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).build(),
+        )
+        try { ctx.startActivity(prompt) } catch (_: Exception) {}
     }
 }
 

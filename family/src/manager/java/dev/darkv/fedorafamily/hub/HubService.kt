@@ -92,6 +92,8 @@ class HubService : Service() {
         // A new Family Parents installs by itself once Android allows that without a tap: from GitHub, or, for a release
         // a home hub carries, once its APK has reached this phone's hub.
         SelfUpdate.files = hub.apks
+        // Updated meanwhile: the "A new Family Parents is ready" notification is done with.
+        if (!SelfUpdate.available(this, hub.kidsRelease.value)) nm.cancel(9)
         if (watching == null) watching = scope.launch {
             kotlinx.coroutines.flow.combine(hub.kidsRelease, hub.haveFiles) { r, _ -> r }.collect { SelfUpdate.maybeAuto(this@HubService, it) }
         }
