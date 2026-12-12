@@ -28,13 +28,36 @@ android {
         getByName("parents").kotlin.srcDirs("src/manager/java", "src/hub/java")
     }
 
+    // Where the hubs in Family Parents look for new releases on GitHub. A build that gets its updates from a home hub
+    // that carries the apps sets familyReleasesApi to nothing, and then the apps never reach GitHub.
+    val releasesApi = providers.gradleProperty("familyReleasesApi")
+        .orElse("https://api.github.com/repos/Fedora-Man/fedora-family/releases/latest").get()
+    defaultConfig.buildConfigField("String", "RELEASES_API", "\"$releasesApi\"")
+
+    // A build of someone else's own (familyBuild = 1, 2, …) comes after the release it is built on and before the next:
+    // 0.28.0 becomes 0.28.0.1, with a version code that stays above every release's.
+    providers.gradleProperty("familyBuild").orNull?.toIntOrNull()?.let { n ->
+        defaultConfig.versionCode = defaultConfig.versionCode!! * 100 + n
+        defaultConfig.versionName = defaultConfig.versionName + ".$n"
+    }
+
+    // Release builds are signed with the key in SIGNING_KEYSTORE when it is set (SIGNING_PASSWORD, SIGNING_KEY_ALIAS),
+    // otherwise with the debug key.
+    val keystore = providers.environmentVariable("SIGNING_KEYSTORE").orNull?.takeIf { file(it).exists() }
+    if (keystore != null) signingConfigs.create("release") {
+        storeFile = file(keystore)
+        storePassword = providers.environmentVariable("SIGNING_PASSWORD").get()
+        keyAlias = providers.environmentVariable("SIGNING_KEY_ALIAS").orElse("fedora-family").get()
+        keyPassword = storePassword
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // Sideloaded personal build, signed with the debug key like Fedora TV.
-            signingConfig = signingConfigs.getByName("debug")
+            // Sideloaded personal build, signed with the debug key like Fedora TV, unless a key is given (see above).
+            signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
         }
     }
 
@@ -43,7 +66,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 
 dependencies {

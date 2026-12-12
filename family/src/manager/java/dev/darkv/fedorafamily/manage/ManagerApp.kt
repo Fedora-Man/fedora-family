@@ -734,7 +734,7 @@ private fun AllKids(title: String, text: String, onClick: () -> Unit) {
 fun needsUpdate(k: Kid, r: AppRelease?) =
     r != null && k.status != null && newerVersion(r.version, k.status!!.version) && !updating(k, r)
 
-fun updating(k: Kid, r: AppRelease?) = r != null && k.commands.any { it.url == r.url }
+fun updating(k: Kid, r: AppRelease?) = r != null && k.commands.any { if (r.fromHub) it.fileId == r.kidsFile else it.url == r.url }
 
 /** Next to a kid's name: a newer Family Kids is out for their device, or on its way to it. */
 /** Shows that a guest is using the kid's device. */
@@ -770,7 +770,11 @@ private fun UpdateTag(k: Kid, r: AppRelease?, onClick: () -> Unit) {
 private fun UpdateDialog(c: Controller, f: Family, k: Kid, r: AppRelease, onDone: () -> Unit) {
     val all = f.kids.filter { needsUpdate(it, r) }
     fun update(kids: List<Kid>) {
-        for (kid in kids) c.send(Mutation.Install(kid.id, "Family Kids ${r.version}", url = r.url))
+        // A release a home hub carries goes to the device from its hub; one found on GitHub, from GitHub.
+        for (kid in kids) c.send(
+            if (r.fromHub) Mutation.Install(kid.id, "Family Kids ${r.version}", fileId = r.kidsFile)
+            else Mutation.Install(kid.id, "Family Kids ${r.version}", url = r.url),
+        )
         onDone()
     }
     val has = k.status?.version.orEmpty().ifEmpty { "an older version" }

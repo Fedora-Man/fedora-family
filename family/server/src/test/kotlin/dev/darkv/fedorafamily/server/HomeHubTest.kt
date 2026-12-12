@@ -33,6 +33,8 @@ private class TestHost(override val dir: File) : HubHost
 
 /** A parent's hub without Android: dials other hubs by hand, the way [dev.darkv.fedorafamily.hub.PhoneHub] does. */
 private class PhoneLike(dir: File, role: HubRole) : Hub(TestHost(dir), role, 0) {
+    // Like a build that hears of releases only from the home hub: no GitHub in the tests.
+    override val releasesApi: String get() = ""
     var id = newId()
     override val selfId: String get() = if (role == HubRole.ADMIN) state.adminId else id
     val links = mutableListOf<Link>()
@@ -147,6 +149,54 @@ class HomeHubTest {
         admin.mutate(Mutation.RemoveHome(home.selfId))
         waitFor("home hub forgot") { !home.paired && home.code.length == 8 && home.familyNow() == null }
         assertTrue(admin.f.kids.all { it.rekey })
+    }
+
+    @Test fun theAppsTheHomeHubCarriesReachTheParentsPhoneAndTheKidsDevice() {
+        val apps = dir()
+        File(apps, "FedoraFamily-0.28.0.1-kids-release.apk").writeBytes(ByteArray(300_000) { (it % 251).toByte() })
+        File(apps, "FedoraFamily-0.28.0.1-parents-release.apk").writeBytes(ByteArray(200_000) { (it % 241).toByte() })
+        val home = HomeHub(TestHost(dir()), 0, apps = apps, api = "").apply { start() }
+        val port = homePort(home)
+        waitFor("home hub offers its own release") { home.kidsRelease.value?.version == "0.28.0.1" }
+        val r = home.kidsRelease.value!!
+        assertTrue(r.fromHub)
+
+        val admin = PhoneLike(dir(), HubRole.ADMIN).apply { start() }
+        admin.mutate(Mutation.RenameFamily("Fedora", "Dad"))
+        val pairJ = admin.dial(port, MODE_PAIR, inviteKey(home.code))
+        admin.mutate(Mutation.SetHome(pairJ.hub, "Home hub", listOf("127.0.0.1:$port")))
+
+        // The parent's phone hears of the release from the home hub, and its APKs follow over the same connection.
+        waitFor("the phone knows the release") { admin.kidsRelease.value == r }
+        waitFor("both APKs reached the phone", 15_000) { admin.haveFiles.value.containsAll(r.files) }
+        assertEquals(200_000L, File(admin.apks, "${r.parentsFile}.apk").length())
+
+        // A kid's device gets Family Kids from the home hub, nothing else involved.
+        val kidId = newId()
+        val ks = Socket("127.0.0.1", port)
+        val kl = Link(ks.getInputStream(), ks.getOutputStream(), ks, "Wi-Fi")
+        val kj = clientHandshake(kl, kidId, MODE_JOIN, null, "Sam", "Tablet")
+        admin.mutate(Mutation.Approve(kidId, "Sam"))
+        waitFor("approval reaches the home hub") { home.familyNow()!!.kid(kidId) != null }
+        kl.close()
+        val s2 = Socket("127.0.0.1", port).apply { soTimeout = 10_000 }
+        val kid = Link(s2.getInputStream(), s2.getOutputStream(), s2, "Wi-Fi")
+        clientHandshake(kid, kidId, MODE_AUTH, kj.secret, "Sam", "Tablet")
+        kid.send(Msg.FileGet(r.kidsFile))
+        var got = 0L
+        var size = -1L
+        while (true) {
+            val fr = kid.read()
+            fr.chunk?.let { got += it.size }
+            when (val m = fr.msg) {
+                is Msg.FileBegin -> size = m.size
+                is Msg.FileEnd -> { assertTrue(m.ok); break }
+                else -> {}
+            }
+        }
+        assertEquals(300_000L, size)
+        assertEquals(300_000L, got)
+        kid.close()
     }
 
     @Test fun aRemovedParentCantClaimToBeTheAdminAtTheHomeHub() {

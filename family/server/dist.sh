@@ -12,4 +12,8 @@ rm -rf "$out/familyhub"
 mkdir -p "$out"
 cp -r "$here/build/install/familyhub" "$out/"
 cp "$here/Dockerfile" "$here/compose.yml" "$here/zimaos.yml" "$out/"
+# The apps the hub hands out: the release APKs from the last ./gradlew :family:assembleRelease, if any.
+rm -rf "$out/apps"
+mkdir -p "$out/apps"
+cp "$here"/../build/outputs/apk/*/release/FedoraFamily-*-release.apk "$out/apps/" 2>/dev/null || true
 echo "Ready: $out"

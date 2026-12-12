@@ -386,8 +386,11 @@ sealed class Mutation {
     @Serializable data class KidWentOffline(val kid: String, val from: Long, val to: Long) : Mutation()
     /** The kid's device took an emergency code a parent made at [at] (epoch ms), unlocking it for [minutes]. */
     @Serializable data class KidUsedCode(val kid: String, val at: Long, val minutes: Int) : Mutation()
-    /** A hub updates the kid's Family Kids to [version] from [url] by itself, once per version, as the admin allowed. */
-    @Serializable data class AutoUpdate(val kid: String, val version: String, val url: String) : Mutation()
+    /**
+     * A hub updates the kid's Family Kids to [version] by itself, once per version, as the admin allowed: from [url], or
+     * from [fileId], an APK the hubs carry themselves.
+     */
+    @Serializable data class AutoUpdate(val kid: String, val version: String, val url: String, val fileId: String = "") : Mutation()
 
     val adminOnly
         get() = this is RenameFamily || this is CreateInvite || this is RevokeInvite || this is RemoveParent ||
@@ -603,14 +606,15 @@ fun Family.apply(
         }
         is Mutation.KidAskSite -> withKid(m.kid) { it.askSite(m.site, now, newId(), m.note) }
         is Mutation.DismissSiteRequest -> withKid(m.kid) { it.copy(siteWishes = it.siteWishes.filter { w -> w.site != m.site }) }
-        is Mutation.AutoUpdate -> if (!autoUpdate || m.url.isBlank()) this else withKid(m.kid) {
+        is Mutation.AutoUpdate -> if (!autoUpdate || (m.url.isBlank() && m.fileId.isBlank())) this else withKid(m.kid) {
             // Each version once, whichever hub sent it first, and not on top of an update already on its way.
             val label = "Family Kids ${m.version}"
+            // An APK the hubs carry goes first: the device then needs nothing but its hub.
+            val command = if (m.fileId.isNotBlank()) Command(newId(), CommandType.INSTALL_FILE, label, fileId = m.fileId.trim())
+            else Command(newId(), CommandType.INSTALL_URL, label, url = m.url.trim())
             if (it.autoVersion == m.version || it.commands.any { c -> c.label == label }) it
-            else it.copy(
-                autoVersion = m.version,
-                commands = it.commands + Command(newId(), CommandType.INSTALL_URL, label, url = m.url.trim()),
-            ).logged(now, "Updating Family Kids to ${m.version} by itself")
+            else it.copy(autoVersion = m.version, commands = it.commands + command)
+                .logged(now, "Updating Family Kids to ${m.version} by itself")
         }
         is Mutation.SetAsking -> {
             val until = if (m.until > now) m.until else 0L

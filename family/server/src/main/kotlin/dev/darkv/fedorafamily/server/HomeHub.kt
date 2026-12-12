@@ -7,7 +7,9 @@ import dev.darkv.fedorafamily.hub.HubRole
 import dev.darkv.fedorafamily.model.Alerts
 import dev.darkv.fedorafamily.model.Family
 import dev.darkv.fedorafamily.model.Push
+import dev.darkv.fedorafamily.net.AppRelease
 import dev.darkv.fedorafamily.net.DEFAULT_PORT
+import dev.darkv.fedorafamily.net.RELEASES_API
 import dev.darkv.fedorafamily.net.WS_PORT
 import dev.darkv.fedorafamily.net.HubHandshake
 import dev.darkv.fedorafamily.net.Link
@@ -45,7 +47,16 @@ class HomeHub(
     host: HubHost, port: Int = DEFAULT_PORT, private val internetPort: Int = WS_PORT,
     /** Posts a wake-up to a phone; returns the push server's HTTP status. Tests swap it. */
     private val sendWake: (Push) -> Int = ::sendWake,
+    /** Where the image keeps the apps it carries (see [bundledRelease]); null or empty for none. */
+    private val apps: File? = null,
+    /** Where to look for releases on GitHub when the image carries none; empty for nowhere. */
+    private val api: String = RELEASES_API,
 ) : Hub(host, HubRole.HOME, port) {
+    override val releasesApi: String get() = api
+
+    override fun ownRelease(): AppRelease? = apps?.let { bundledRelease(it, this.apks) }?.also {
+        host.log("Carries Family Kids ${it.version}" + if (it.parentsFile.isNotEmpty()) " and Family Parents ${it.version}" else "")
+    }
     private val file = JsonFile(File(host.dir, "home.json"), HomeConfig.serializer()) { HomeConfig() }
     @Volatile var config = file.load()
         private set

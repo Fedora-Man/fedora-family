@@ -89,8 +89,12 @@ class HubService : Service() {
         else startForeground(1, n)
         val hub = Hubs.find(this) ?: run { stopSelf(); return START_NOT_STICKY }
         hub.start()
-        // A new Family Parents installs by itself once Android allows that without a tap.
-        if (watching == null) watching = scope.launch { hub.kidsRelease.collect { SelfUpdate.maybeAuto(this@HubService, it) } }
+        // A new Family Parents installs by itself once Android allows that without a tap: from GitHub, or, for a release
+        // a home hub carries, once its APK has reached this phone's hub.
+        SelfUpdate.files = hub.apks
+        if (watching == null) watching = scope.launch {
+            kotlinx.coroutines.flow.combine(hub.kidsRelease, hub.haveFiles) { r, _ -> r }.collect { SelfUpdate.maybeAuto(this@HubService, it) }
+        }
         // Registers with the push app, or drops the registration, as the admin's choice for notifications away from home says.
         if (pushing == null) pushing = scope.launch { hub.family.collect { if (it != null) UnifiedPush.sync(this@HubService, hub) } }
         return START_STICKY

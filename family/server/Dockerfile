@@ -5,6 +5,10 @@ LABEL org.opencontainers.image.title="Fedora Family home hub" \
       org.opencontainers.image.source="https://github.com/Fedora-Man/fedora-family" \
       org.opencontainers.image.licenses="GPL-3.0"
 COPY familyhub /app
+# The apps this hub hands out to the family's devices (FedoraFamily-<version>-{kids,parents}-release.apk), so they
+# update from the hub and never need GitHub. The folder may be empty: the hub then looks for releases on GitHub.
+COPY apps /app/apps
+ENV HUB_APPS=/app/apps
 # Caddy, for a hub with PUBLIC_DOMAIN set: the proxy that brings the family's devices in from the internet.
 COPY --from=caddy:2 /usr/bin/caddy /usr/bin/caddy
 # Everything it keeps (the family, its pairing, app files on their way to kids' devices) lives under /data.

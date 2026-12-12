@@ -37,6 +37,7 @@ import dev.darkv.fedorafamily.net.b64
 import dev.darkv.fedorafamily.net.iconParts
 import dev.darkv.fedorafamily.net.inviteKey
 import dev.darkv.fedorafamily.net.newId
+import dev.darkv.fedorafamily.net.RELEASES_API
 import dev.darkv.fedorafamily.net.fetchKidsRelease
 import dev.darkv.fedorafamily.net.newInviteCode
 import dev.darkv.fedorafamily.net.newerVersion
@@ -103,8 +104,20 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
     private var iconAt = iconAtFile.load()
     val port = MutableStateFlow(0)
     private val releaseFile = JsonFile(File(dir, "release.json"), AppRelease.serializer()) { AppRelease("", "") }
-    /** The newest Family Kids on GitHub, from this hub's own check or another copy's. Null until one is known. */
+    /** The newest release of the apps, from this hub's own check or another copy's. Null until one is known. */
     val kidsRelease = MutableStateFlow(releaseFile.load().takeIf { it.version.isNotEmpty() })
+
+    /** Where this hub looks for new releases on GitHub; empty to look nowhere and only hear of releases from other hubs. */
+    protected open val releasesApi: String get() = RELEASES_API
+
+    /**
+     * A release this hub carries itself, its APKs already in [apks] under the release's file ids; null for none. A home
+     * hub built with the apps inside offers them this way, and then never asks GitHub.
+     */
+    protected open fun ownRelease(): AppRelease? = null
+
+    /** The ids of the files in [apks], for the screens that wait for a release's APK to arrive. */
+    val haveFiles = MutableStateFlow(emptySet<String>())
 
     protected val state get() = replica.state
     val isAdmin get() = role == HubRole.ADMIN
@@ -272,10 +285,15 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
 
     private fun files() = apks.listFiles().orEmpty().filter { it.name.endsWith(".apk") }.map { it.name.removeSuffix(".apk") }
 
+    /** The files this hub keeps and passes on: those of installs on their way, and those of the newest release. */
+    private fun wantedFiles(f: Family = state) =
+        (f.kids.flatMap { it.commands }.map { it.fileId } + kidsRelease.value?.files.orEmpty()).filter { it.isNotEmpty() }.toSet()
+
     private fun sweepApks(f: Family) {
-        val wanted = f.kids.flatMap { it.commands }.map { it.fileId + ".apk" }.toSet()
+        val wanted = wantedFiles(f).map { "$it.apk" }.toSet()
         val old = System.currentTimeMillis() - 3600_000
         apks.listFiles()?.forEach { if (it.name !in wanted && (it.name.endsWith(".apk") || it.lastModified() < old)) it.delete() }
+        haveFiles.value = files().toSet()
     }
 
     // ---- Connections
@@ -288,6 +306,8 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
         var uploaded = 0L
         /** Files on their way to the other copy. */
         val sending = ConcurrentHashMap.newKeySet<String>()
+        /** Held while a file goes out: the other side takes one file at a time. */
+        val fileLock = Any()
         /** Kids' devices connected to the other copy, as it last said. */
         val there: MutableSet<String> = ConcurrentHashMap.newKeySet()
         /** The family's copies connected to the other copy, as it last said. */
@@ -329,10 +349,19 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
         refresh()
         thread("hub-tcp") { serveTcp() }
         thread("hub-more") { host.listen(::serve) }
+        haveFiles.value = files().toSet()
         thread("hub-releases") {
+            // A hub that carries its own release offers that, and doesn't ask GitHub.
+            val own = try { ownRelease() } catch (_: Exception) { null }
+            if (own != null) {
+                haveFiles.value = files().toSet()
+                learnRelease(own)
+                return@thread
+            }
+            if (releasesApi.isBlank()) return@thread
             Thread.sleep(30_000)
             while (running) {
-                learnRelease(fetchKidsRelease())
+                learnRelease(fetchKidsRelease(releasesApi))
                 Thread.sleep(6 * 3600_000L)
             }
         }
@@ -601,11 +630,11 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
         }
     }
 
-    private fun sendFile(s: Session, id: String) {
+    private fun sendFile(s: Session, id: String): Unit = synchronized(s.fileLock) {
         val f = File(apks, "$id.apk")
         try {
             // Not here (yet): the device tries again later, maybe at another hub.
-            if (!f.exists()) { s.link.send(Msg.FileEnd(id, false)); return }
+            if (!f.exists()) { s.link.send(Msg.FileEnd(id, false)); return@synchronized }
             s.link.send(Msg.FileBegin(id, f.length()))
             val buf = ByteArray(CHUNK)
             f.inputStream().use { input ->
@@ -687,11 +716,11 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
     private fun autoUpdate() {
         val f = state
         val r = kidsRelease.value ?: return
-        if (!f.autoUpdate || r.url.isBlank()) return
+        if (!f.autoUpdate || (r.url.isBlank() && !r.fromHub)) return
         for (k in f.kids) {
             val has = soft[k.id]?.status?.version.orEmpty()
             if (has.isNotEmpty() && newerVersion(r.version, has) && k.autoVersion != r.version)
-                commit(Mutation.AutoUpdate(k.id, r.version, r.url), myName)
+                commit(Mutation.AutoUpdate(k.id, r.version, r.url, r.kidsFile), myName)
         }
     }
 
@@ -701,13 +730,22 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
         if (r.version.isEmpty()) return
         synchronized(this) {
             val known = kidsRelease.value
-            // The same release with the Family Parents link it was passed on without (by a hub before 0.19.0) counts too.
-            val fuller = known != null && known.version == r.version && known.parents.isEmpty() && r.parents.isNotEmpty()
+            // The same release with the Family Parents link it was passed on without (by a hub before 0.19.0) counts too,
+            // and so does the same release carried by a hub, over the one found on GitHub.
+            val fuller = known != null && known.version == r.version &&
+                ((known.parents.isEmpty() && r.parents.isNotEmpty()) || (!known.fromHub && r.fromHub))
             if (known != null && !newerVersion(r.version, known.version) && !fuller) return
             kidsRelease.value = r
             releaseFile.save(r)
         }
         peersChanged()
+        // An older release's APKs go; this one's stay.
+        sweepApks(state)
+        // The other copies say what they have, so the hub with this release's APKs sends them on.
+        if (r.fromHub) {
+            val have = files()
+            for (p in peers) p.post { p.link.send(Msg.Files(have)) }
+        }
         autoUpdate()
         if (isAdmin && !state.autoUpdate && state.kids.any { k -> newerVersion(r.version, soft[k.id]?.status?.version.orEmpty()) })
             host.attention("Family Kids ${r.version} is out", "Tap Update next to a kid's name in Family Parents to update their device.")
@@ -780,7 +818,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
             }
             is Msg.Icons -> addIcons(m.icons, m.at, from = s)
             is Msg.Files -> {
-                val wanted = state.kids.flatMap { it.commands }.map { it.fileId }.filter { it.isNotEmpty() }.toSet()
+                val wanted = wantedFiles()
                 for (id in files()) if (id in wanted && id !in m.have && s.sending.add(id)) thread("hub-file") {
                     try { sendFile(s, id) } finally { s.sending.remove(id) }
                 }
@@ -797,6 +835,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
                 s.upload = null
                 s.uploadFile = null
                 if (m.ok && part != null && part.name == "${m.id}.part" && part.renameTo(File(apks, "${m.id}.apk"))) {
+                    haveFiles.value = files().toSet()
                     // Kids' devices that couldn't get the file here before hear about the install again.
                     for (k in sessions.values) { k.sentPolicy = null; k.push(state) }
                 } else part?.delete()

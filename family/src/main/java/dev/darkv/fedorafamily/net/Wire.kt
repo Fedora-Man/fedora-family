@@ -240,16 +240,33 @@ sealed class Msg {
 }
 
 /**
- * A release of Fedora Family on GitHub: its version, and the links its Family Kids APK ([url]) and Family Parents APK
- * ([parents], empty when the release has none) download from.
+ * A release of Fedora Family: its version, and where its Family Kids and Family Parents APKs come from. A release found
+ * on GitHub has download links ([url], and [parents], empty when the release has none). A release a home hub carries
+ * itself has the hubs' own file ids instead ([kidsFile], [parentsFile]): the APKs then travel from hub to hub and on to
+ * the devices over the family's own connections, and no device needs to reach GitHub.
  */
 @Serializable
-data class AppRelease(val version: String, val url: String, val page: String = "", val parents: String = "")
+data class AppRelease(
+    val version: String,
+    val url: String,
+    val page: String = "",
+    val parents: String = "",
+    val kidsFile: String = "",
+    val parentsFile: String = "",
+) {
+    /** Whether the hubs hand this release out themselves, rather than devices downloading it. */
+    val fromHub get() = kidsFile.isNotEmpty()
+    /** The file ids the hubs keep and pass on for this release. */
+    val files get() = listOf(kidsFile, parentsFile).filter { it.isNotEmpty() }
+}
 
-/** Where the hubs look for new releases of the apps. */
+/** Where the hubs look for new releases of the apps by default. A build or a home hub can look elsewhere, or nowhere. */
 const val RELEASES_API = "https://api.github.com/repos/Fedora-Man/fedora-family/releases/latest"
-private val KIDS_APK = Regex("""FedoraFamily-([0-9][0-9.]*)-kids-release\.apk""")
-private val PARENTS_APK = Regex("""FedoraFamily-([0-9][0-9.]*)-parents-release\.apk""")
+val KIDS_APK = Regex("""FedoraFamily-([0-9][0-9.]*)-kids-release\.apk""")
+val PARENTS_APK = Regex("""FedoraFamily-([0-9][0-9.]*)-parents-release\.apk""")
+
+/** The hubs' file id for a release's APK, such as "release-kids-0_28_0" for [role] "kids" and [version] "0.28.0". */
+fun releaseFileId(role: String, version: String) = "release-$role-" + version.replace('.', '_')
 
 /** Whether version [a] (such as "0.14.0") is newer than [b]. An empty [b] is older than any version. */
 fun newerVersion(a: String, b: String): Boolean {
@@ -279,9 +296,9 @@ fun kidsRelease(body: String): AppRelease? {
     return AppRelease(version, url, r["html_url"].text(), parents)
 }
 
-/** Asks GitHub for the newest Family Kids release. Null when it can't be reached or has none. */
-fun fetchKidsRelease(): AppRelease? = try {
-    val c = java.net.URL(RELEASES_API).openConnection() as java.net.HttpURLConnection
+/** Asks GitHub ([api]) for the newest Family Kids release. Null when it can't be reached, has none, or [api] is empty. */
+fun fetchKidsRelease(api: String = RELEASES_API): AppRelease? = if (api.isBlank()) null else try {
+    val c = java.net.URL(api).openConnection() as java.net.HttpURLConnection
     c.connectTimeout = 20_000
     c.readTimeout = 20_000
     c.setRequestProperty("Accept", "application/vnd.github+json")

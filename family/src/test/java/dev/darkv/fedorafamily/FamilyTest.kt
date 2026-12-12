@@ -841,6 +841,27 @@ class FamilyTest {
         assertEquals(1, f.at(Mutation.AutoUpdate("k", "0.19.1", url), 5000, "Hub").kids[0].commands.size)
     }
 
+    @Test fun aReleaseTheHubsCarryGoesToTheKidFromItsHub() {
+        var f = Family(name = "F", kids = listOf(Kid("k", "Sam")), autoUpdate = true)
+        val id = dev.darkv.fedorafamily.net.releaseFileId("kids", "0.28.0.1")
+        assertEquals("release-kids-0_28_0_1", id)
+        f = f.at(Mutation.AutoUpdate("k", "0.28.0.1", "", id), 1000, "Home hub")
+        val c = f.kids[0].commands.single()
+        assertEquals(CommandType.INSTALL_FILE, c.type)
+        assertEquals(id, c.fileId)
+        assertEquals("", c.url)
+        // Neither a link nor a file: nothing to do.
+        assertTrue(Family(name = "F", kids = listOf(Kid("k", "Sam")), autoUpdate = true)
+            .at(Mutation.AutoUpdate("k", "0.28.0.1", "", ""), 1000, "Hub").kids[0].commands.isEmpty())
+        val r = dev.darkv.fedorafamily.net.AppRelease("0.28.0.1", "", kidsFile = id, parentsFile = "release-parents-0_28_0_1")
+        assertTrue(r.fromHub)
+        assertEquals(listOf(id, "release-parents-0_28_0_1"), r.files)
+        assertFalse(dev.darkv.fedorafamily.net.AppRelease("0.28.0", "https://github.com/x/k.apk").fromHub)
+        // Our builds come between releases: 0.28.0.1 is newer than 0.28.0 and older than 0.28.1.
+        assertTrue(dev.darkv.fedorafamily.net.newerVersion("0.28.0.1", "0.28.0"))
+        assertTrue(dev.darkv.fedorafamily.net.newerVersion("0.28.1", "0.28.0.1"))
+    }
+
     @Test fun aReleaseNamesBothApps() {
         fun asset(n: String) = """{"name":"$n","browser_download_url":"https://github.com/o/r/releases/download/v0.19.0/$n"}"""
         val body = """{"html_url":"https://github.com/o/r/releases/tag/v0.19.0","assets":[${asset("FamilyHub-0.19.0-docker.zip")},${asset("FedoraFamily-0.19.0-kids-release.apk")},${asset("FedoraFamily-0.19.0-parents-release.apk")}]}"""
