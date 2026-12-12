@@ -60,9 +60,18 @@ object SelfUpdate {
     fun allowIntent(ctx: Context) =
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    /** Updates by itself when that needs no tap; called whenever the hubs learn of a release. */
+    /**
+     * Updates by itself; called whenever the hubs learn of a release or one's APK arrives. Once this app installed
+     * itself, that needs no tap. Until then (the first update after installing it from a browser, say) Android asks to
+     * confirm, once, through a notification; that is asked once per version, not again each time this is called.
+     */
     fun maybeAuto(ctx: Context, r: AppRelease?) {
-        if (available(ctx, r) && silent(ctx)) start(ctx, r!!)
+        if (!available(ctx, r) || !allowed(ctx)) return
+        if (silent(ctx)) { start(ctx, r!!); return }
+        val prefs = ctx.getSharedPreferences("self-update", Context.MODE_PRIVATE)
+        if (prefs.getString("asked", "") == r!!.version) return
+        prefs.edit().putString("asked", r.version).apply()
+        start(ctx, r)
     }
 
     /**
@@ -91,6 +100,8 @@ object SelfUpdate {
                 val installer = app.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                // This app becomes the one that updates itself, so later updates need no tap (Android 14+).
+                if (Build.VERSION.SDK_INT >= 34) params.setRequestUpdateOwnership(true)
                 val session = installer.openSession(installer.createSession(params))
                 session.openWrite("app.apk", 0, apk.length()).use { out ->
                     apk.inputStream().use { it.copyTo(out) }

@@ -420,7 +420,18 @@ kid's activity shows how it went.
 When a new release is out, Family Parents shows **Family Parents … is out** at the top of its home screen. Tap
 **Allow** once to let it install apps (Android asks this of any app that installs updates), then **Update**. Android
 asks to confirm that first update; after it, Family Parents installs itself, so later updates go through by themselves
-with no tap. Some phone makers still ask each time. **Family**, **Updates** shows which version the phone has and
+with no tap. Some phone makers still ask each time.
+
+Family Parents starts that first update by itself too, once it is allowed to install apps: Android's confirmation then
+comes as a notification, once. To skip even that, install Family Parents from a computer the first time, as its own
+installer, and allow it to install apps:
+
+```sh
+adb install -i dev.darkv.fedorafamily.admin FedoraFamily-<version>-parents-release.apk
+adb shell appops set dev.darkv.fedorafamily.admin REQUEST_INSTALL_PACKAGES allow
+```
+
+Every update after that goes through with no tap. **Family**, **Updates** shows which version the phone has and
 whether updates go through by themselves.
 
 ### Can the updates come from the home hub instead of GitHub?
