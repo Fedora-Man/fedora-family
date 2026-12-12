@@ -1,6 +1,7 @@
 package dev.darkv.fedorafamily.hub
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
@@ -67,6 +68,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        WhatsNew.check(this)
+        if (savedInstanceState == null) newsAsked(intent)
         if (Roles.get(this) != null) open(askFirst = savedInstanceState == null)
 
         setContent {
@@ -76,6 +79,16 @@ class MainActivity : ComponentActivity() {
                 else if (c.admin) Admin(c, ::startOver) else Parent(c, ::startOver)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        newsAsked(intent)
+    }
+
+    /** Opened from the "Family Parents updated" notification: straight to What's new. */
+    private fun newsAsked(intent: Intent?) {
+        if (intent?.getBooleanExtra(WhatsNew.EXTRA, false) == true) WhatsNew.show.value = true
     }
 
     private fun pick(role: HubRole) {
