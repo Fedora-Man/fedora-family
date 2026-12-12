@@ -93,6 +93,9 @@ fun ManagerApp(c: Controller) {
     val snack = remember { androidx.compose.material3.SnackbarHostState() }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val actions = remember(c) { Actions(c, snack, scope) }
+    // Opened from the "Family Parents updated" notification.
+    val news by dev.darkv.fedorafamily.hub.WhatsNew.show.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(news) { if (news) { page = "changes"; dev.darkv.fedorafamily.hub.WhatsNew.show.value = false } }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         androidx.compose.runtime.CompositionLocalProvider(LocalActions provides actions) {
@@ -113,7 +116,8 @@ fun ManagerApp(c: Controller) {
                         page == "routines" -> RoutinesPage(c, f) { page = "" }
                         page == "web" -> FamilyWebPage(c, f) { page = "" }
                         page == "chores" -> ChoresPage(c, f) { page = "" }
-                        page == "family" -> FamilyPage(c, f) { page = "" }
+                        page == "family" -> FamilyPage(c, f, onNews = { page = "changes" }) { page = "" }
+                        page == "changes" -> ChangesPage(f) { page = "" }
                         else -> Home(c, f, link, note) { page = it }
                     }
                 }
@@ -236,6 +240,10 @@ fun statusLine(f: Family, kid: Kid): String {
 private fun Home(c: Controller, f: Family, link: String, note: String, open: (String) -> Unit) {
     val icons by c.icons.collectAsStateWithLifecycle()
     val release by c.kidsRelease.collectAsStateWithLifecycle()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val seen by dev.darkv.fedorafamily.hub.WhatsNew.kidsSeen(ctx).collectAsStateWithLifecycle()
+    // A kid's device seen for the first time is where "updated" counts from.
+    androidx.compose.runtime.LaunchedEffect(f.kids.map { it.status?.version }) { dev.darkv.fedorafamily.hub.WhatsNew.seeKids(ctx, f.kids, all = false) }
     val act = LocalActions.current
     var details by remember { mutableStateOf(false) }
     var updateFor by remember { mutableStateOf<Kid?>(null) }
@@ -366,6 +374,7 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
                             Text(k.name, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                             if (k.guest.on) GuestTag()
                             if (c.admin) UpdateTag(k, release) { updateFor = k }
+                            if (dev.darkv.fedorafamily.hub.WhatsNew.kidUpdated(k, seen) != null) UpdatedTag { open("changes") }
                         }
                         Dim(statusLine(f, k))
                     }
@@ -463,7 +472,7 @@ private fun ConnectionChip(f: Family, link: String, onClick: () -> Unit) {
 
 /** The parents, the home hub, and the family's name: set up once, rarely changed. */
 @Composable
-fun FamilyPage(c: Controller, f: Family, onBack: () -> Unit) {
+fun FamilyPage(c: Controller, f: Family, onNews: () -> Unit, onBack: () -> Unit) {
     var inviting by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var removeParent by remember { mutableStateOf<String?>(null) }
@@ -515,7 +524,7 @@ fun FamilyPage(c: Controller, f: Family, onBack: () -> Unit) {
             }
         }
         item { SectionTitle("Updates") }
-        item { UpdatesPanel(c, f) }
+        item { UpdatesPanel(c, f, onNews) }
         if (c.admin) item {
             Panel(Modifier.clickable { renaming = true }) {
                 Text("Family name and your name", fontWeight = FontWeight.SemiBold)
@@ -821,7 +830,7 @@ private fun ParentsUpdate(r: AppRelease?) {
 
 /** Updating the apps: Family Kids on the kids' devices by itself or by the admin's tap, and this phone's Family Parents. */
 @Composable
-private fun UpdatesPanel(c: Controller, f: Family) {
+private fun UpdatesPanel(c: Controller, f: Family, onNews: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // Read again on coming back from Android's settings.
     val resumed = rememberResumed()
@@ -841,6 +850,7 @@ private fun UpdatesPanel(c: Controller, f: Family) {
         )
         if (!allowed)
             TextButton({ try { ctx.startActivity(dev.darkv.fedorafamily.hub.SelfUpdate.allowIntent(ctx)) } catch (_: Exception) {} }, contentPadding = PaddingValues(0.dp)) { Text("Allow installing apps") }
+        TextButton(onNews, contentPadding = PaddingValues(0.dp)) { Text("What's new") }
     }
 }
 

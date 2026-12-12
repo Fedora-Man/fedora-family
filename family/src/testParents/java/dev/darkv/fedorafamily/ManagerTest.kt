@@ -1,6 +1,9 @@
 package dev.darkv.fedorafamily
 
+import dev.darkv.fedorafamily.manage.Change
+import dev.darkv.fedorafamily.manage.changesSince
 import dev.darkv.fedorafamily.manage.deviceName
+import dev.darkv.fedorafamily.manage.parseChangelog
 import dev.darkv.fedorafamily.manage.needsUpdate
 import dev.darkv.fedorafamily.model.Command
 import dev.darkv.fedorafamily.model.CommandType
@@ -25,6 +28,36 @@ class ManagerTest {
         assertEquals("Google Pixel 8", deviceName("Google Pixel 8"))
         assertEquals("Lenovo TB-X606F", deviceName("LENOVO Lenovo TB-X606F"))
         assertEquals("", deviceName(""))
+    }
+
+    @Test
+    fun `the changelog reads by version, each line about one app or both`() {
+        val log = parseChangelog(
+            """
+            # A note, not shown
+            ## 0.29.0 · a date
+            - Parents: What's new after an update.
+            - Kids: Faster.
+            ## 0.28.1
+            - Both get this.
+            ## 0.28.0
+            - Parents: Old.
+            """.trimIndent(),
+        )
+        assertEquals(listOf("0.29.0", "0.28.1", "0.28.0"), log.map { it.version })
+        assertEquals(listOf(Change("parents", "What's new after an update."), Change("kids", "Faster.")), log[0].changes)
+        assertEquals(listOf(Change("", "Both get this.")), log[1].changes)
+        assertEquals(listOf("0.29.0", "0.28.1"), changesSince(log, "0.28.0", "0.29.0").map { it.version })
+        assertEquals(listOf("0.28.1"), changesSince(log, "0.28.0", "0.28.1").map { it.version })
+        // Updated from a version before the changelog was kept: only the new version's own lines.
+        assertEquals(listOf("0.29.0"), changesSince(log, "", "0.29.0").map { it.version })
+    }
+
+    @Test
+    fun `the changelog Family Parents carries reads, newest first`() {
+        val log = parseChangelog(java.io.File("src/parents/assets/changelog.md").readText())
+        assertTrue(log.isNotEmpty() && log.all { it.changes.isNotEmpty() })
+        assertTrue(log.zipWithNext().all { (a, b) -> newerVersion(a.version, b.version) })
     }
 
     @Test

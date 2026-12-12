@@ -88,6 +88,8 @@ class HubService : Service() {
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, n)
         val hub = Hubs.find(this) ?: run { stopSelf(); return START_NOT_STICKY }
+        // Started again after Family Parents updated itself (MY_PACKAGE_REPLACED): say so.
+        WhatsNew.check(this)
         hub.start()
         // A new Family Parents installs by itself once Android allows that without a tap.
         if (watching == null) watching = scope.launch { hub.kidsRelease.collect { SelfUpdate.maybeAuto(this@HubService, it) } }
