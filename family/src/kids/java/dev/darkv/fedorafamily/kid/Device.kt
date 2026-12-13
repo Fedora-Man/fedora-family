@@ -339,7 +339,7 @@ class Device(private val ctx: Context) {
         }
     }
 
-    /** Makes exactly [blocked] unusable: most are suspended (greyed out); any Android refuses to suspend are hidden. */
+    /** Makes exactly [blocked] unusable: most are suspended (greyed out); any Android refuses to suspend, the lock screen covers. */
     private var cannotSuspend = emptySet<String>()
     private var hidden = emptySet<String>()
 
@@ -363,13 +363,12 @@ class Device(private val ctx: Context) {
             suspended = want - failed
         } catch (_: Exception) {
         }
-        // Google Play refuses to suspend; as device owner we hide it (and any other such app) instead, so it can't be
-        // opened. Hidden apps come back the moment they are allowed again, e.g. while a parent's Play install runs.
-        val hide = blocked intersect cannotSuspend
-        if (hide != hidden) try {
-            for (p in hidden - hide) dpm.setApplicationHidden(admin, p, false)
-            val added = (hide - hidden).filter { dpm.setApplicationHidden(admin, it, true) }
-            hidden = (hidden intersect hide) + added
+        // Google Play refuses to suspend, and hiding it breaks games: to them a hidden Play isn't there, so their license
+        // checks, data downloads and purchases fail. It stays installed, and the lock screen covers it whenever a blocked
+        // Play comes to the front. Apps it installs are blocked until a parent allows them. Earlier versions hid it, so
+        // whatever is still hidden is brought back.
+        if (hidden.isNotEmpty()) try {
+            hidden = hidden.filterNot { dpm.setApplicationHidden(admin, it, false) }.toSet()
         } catch (_: Exception) {
         }
     }
