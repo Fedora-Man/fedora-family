@@ -82,13 +82,15 @@ class HubService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("hub", "Family hub", NotificationManager.IMPORTANCE_MIN))
-        val n = Notification.Builder(this, "hub").setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Family hub is on").setContentText("Kids' devices and the other parent's connect to this device.")
-            .setContentIntent(Hubs.openApp(this)).setOngoing(true).build()
+        val n = notice(false)
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, n)
         val hub = Hubs.find(this) ?: run { stopSelf(); return START_NOT_STICKY }
         hub.start()
+        // With the home hub connected, kids' devices go through it; the notice says so instead of calling this phone the hub.
+        if (homing == null) homing = scope.launch {
+            hub.home.conn.collect { nm.notify(1, notice(it is Conn.Online)) }
+        }
         // A new Family Parents installs by itself once Android allows that without a tap.
         if (watching == null) watching = scope.launch { hub.kidsRelease.collect { SelfUpdate.maybeAuto(this@HubService, it) } }
         // Registers with the push app, or drops the registration, as the admin's choice for notifications away from home says.
@@ -99,6 +101,12 @@ class HubService : Service() {
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
     private var watching: kotlinx.coroutines.Job? = null
     private var pushing: kotlinx.coroutines.Job? = null
+    private var homing: kotlinx.coroutines.Job? = null
+
+    private fun notice(homeHub: Boolean): Notification = Notification.Builder(this, "hub").setSmallIcon(R.drawable.ic_notification)
+        .setContentTitle(if (homeHub) "Connected through the home hub" else "Family hub is on")
+        .setContentText(if (homeHub) "This phone takes over if the home hub is out of reach." else "Kids' devices and the other parent's connect to this device.")
+        .setContentIntent(Hubs.openApp(this)).setOngoing(true).build()
 
     override fun onDestroy() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
