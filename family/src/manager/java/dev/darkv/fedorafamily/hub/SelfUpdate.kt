@@ -29,10 +29,18 @@ object SelfUpdate {
     val state = MutableStateFlow("")
     @Volatile private var busy = false
 
+    /** Where this phone's hub keeps its files, among them the APKs of a release a home hub carries. */
+    @Volatile var files: File? = null
+
     fun version(ctx: Context): String = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() } catch (_: Exception) { "" }
 
-    /** Whether [r] has a Family Parents newer than this one. */
-    fun available(ctx: Context, r: AppRelease?): Boolean = r != null && r.parents.isNotEmpty() && newerVersion(r.version, version(ctx))
+    /** [r]'s Family Parents APK on this phone, for a release a home hub carries, once it has arrived. */
+    private fun local(r: AppRelease): File? =
+        r.parentsFile.takeIf { it.isNotEmpty() }?.let { id -> files?.let { File(it, "$id.apk") } }?.takeIf { it.isFile }
+
+    /** Whether [r] has a Family Parents newer than this one, ready to install. */
+    fun available(ctx: Context, r: AppRelease?): Boolean =
+        r != null && (local(r) != null || (!r.fromHub && r.parents.isNotEmpty())) && newerVersion(r.version, version(ctx))
 
     /** Whether this app may install APKs at all: Android's "Install unknown apps" for it. */
     fun allowed(ctx: Context) = Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
@@ -52,30 +60,48 @@ object SelfUpdate {
     fun allowIntent(ctx: Context) =
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    /** Updates by itself when that needs no tap; called whenever the hubs learn of a release. */
+    /**
+     * Updates by itself; called whenever the hubs learn of a release or one's APK arrives. Once this app installed
+     * itself, that needs no tap. Until then (the first update after installing it from a browser, say) Android asks to
+     * confirm, once, through a notification; that is asked once per version, not again each time this is called.
+     */
     fun maybeAuto(ctx: Context, r: AppRelease?) {
-        if (available(ctx, r) && silent(ctx)) start(ctx, r!!)
+        if (!available(ctx, r) || !allowed(ctx)) return
+        if (silent(ctx)) { start(ctx, r!!); return }
+        val prefs = ctx.getSharedPreferences("self-update", Context.MODE_PRIVATE)
+        if (prefs.getString("asked", "") == r!!.version) return
+        prefs.edit().putString("asked", r.version).apply()
+        start(ctx, r)
     }
 
-    /** Downloads [r]'s Family Parents and hands it to Android. Installing over this app ends it; it starts again after. */
+    /**
+     * Hands [r]'s Family Parents to Android: the copy the hubs brought to this phone, or a download from GitHub.
+     * Installing over this app ends it; it starts again after.
+     */
     fun start(ctx: Context, r: AppRelease) {
-        if (busy || r.parents.isEmpty()) return
+        val here = local(r)
+        if (busy || (here == null && (r.fromHub || r.parents.isEmpty()))) return
         busy = true
         val app = ctx.applicationContext
         Thread({
             val apk = File(app.cacheDir, "parents.apk")
             try {
-                state.value = "Downloading Family Parents ${r.version}…"
-                val conn = URL(r.parents).openConnection() as HttpURLConnection
-                conn.connectTimeout = 20_000
-                conn.readTimeout = 30_000
-                if (conn.responseCode !in 200..299) throw Exception("GitHub answered ${conn.responseCode}")
-                conn.inputStream.use { input -> apk.outputStream().use { input.copyTo(it) } }
+                if (here != null) here.copyTo(apk, overwrite = true)
+                else {
+                    state.value = "Downloading Family Parents ${r.version}…"
+                    val conn = URL(r.parents).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 20_000
+                    conn.readTimeout = 30_000
+                    if (conn.responseCode !in 200..299) throw Exception("GitHub answered ${conn.responseCode}")
+                    conn.inputStream.use { input -> apk.outputStream().use { input.copyTo(it) } }
+                }
                 val archive = app.packageManager.getPackageArchiveInfo(apk.path, 0)
                 if (archive?.packageName != app.packageName) throw Exception("The download isn't Family Parents")
                 val installer = app.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                // This app becomes the one that updates itself, so later updates need no tap (Android 14+).
+                if (Build.VERSION.SDK_INT >= 34) params.setRequestUpdateOwnership(true)
                 val session = installer.openSession(installer.createSession(params))
                 session.openWrite("app.apk", 0, apk.length()).use { out ->
                     apk.inputStream().use { it.copyTo(out) }
@@ -100,22 +126,22 @@ object SelfUpdate {
         state.value = "Couldn't update: $why"
     }
 
-    /** Android wants a tap: open its prompt, or, while the app isn't on screen, say so in a notification. */
+    /**
+     * Android wants a tap: open its prompt, and say so in a notification too. While the app isn't on screen, Android
+     * blocks the prompt without an error (background activity launch), so the notification is what the parent sees.
+     */
     fun ask(ctx: Context, prompt: Intent) {
         busy = false
         state.value = ""
         prompt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            ctx.startActivity(prompt)
-        } catch (_: Exception) {
-            val nm = ctx.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel("update", "Updates", NotificationManager.IMPORTANCE_DEFAULT))
-            nm.notify(
-                9, Notification.Builder(ctx, "update").setSmallIcon(R.drawable.ic_notification)
-                    .setContentTitle("A new Family Parents is ready").setContentText("Tap to update.")
-                    .setContentIntent(PendingIntent.getActivity(ctx, 9, prompt, PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).build(),
-            )
-        }
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("update", "Updates", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.notify(
+            9, Notification.Builder(ctx, "update").setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("A new Family Parents is ready").setContentText("Tap to update.")
+                .setContentIntent(PendingIntent.getActivity(ctx, 9, prompt, PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).build(),
+        )
+        try { ctx.startActivity(prompt) } catch (_: Exception) {}
     }
 }
 

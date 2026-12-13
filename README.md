@@ -420,8 +420,23 @@ kid's activity shows how it went.
 When a new release is out, Family Parents shows **Family Parents … is out** at the top of its home screen. Tap
 **Allow** once to let it install apps (Android asks this of any app that installs updates), then **Update**. Android
 asks to confirm that first update; after it, Family Parents installs itself, so later updates go through by themselves
-with no tap. Some phone makers still ask each time. **Family**, **Updates** shows which version the phone has and
+with no tap. Some phone makers still ask each time.
+
+Family Parents starts that first update by itself too, once it is allowed to install apps: Android's confirmation then
+comes as a notification, once. Every update after that goes through with no tap. **Family**, **Updates** shows which version the phone has and
 whether updates go through by themselves.
+
+### Can the updates come from the home hub instead of GitHub?
+
+Yes. A home hub image can carry the apps: put the release's `FedoraFamily-<version>-kids-release.apk` and
+`FedoraFamily-<version>-parents-release.apk` in the image's `apps/` folder (the image workflow takes them from the
+release; `family/server/dist.sh` takes them from your last `assembleRelease`). The hub then offers that release
+itself and never asks GitHub. The APKs travel from the home hub to the parents' phones and the kids' devices over the
+family's own encrypted connections, so the devices need nothing but their hub, and the hub is always at least as new
+as the apps. Updating the hub's image is then the only update by hand.
+
+A build whose apps should never reach GitHub at all sets `-PfamilyReleasesApi=` (empty): the hubs in Family Parents
+then hear of releases only from the home hub. `RELEASES_API` does the same for a home hub without apps inside.
 
 The home hub is updated by hand: see [Updating](family/docs/home-hub.md#updating). Update the home hub and both parents'
 phones together, since a hub only understands changes from versions up to its own.
@@ -447,7 +462,9 @@ You need a JDK (21 or newer) and the Android SDK, with `JAVA_HOME` and `ANDROID_
 ```
 
 Release builds are signed with your local debug key, which is fine for your own devices. To share APKs, sign them
-with your own key.
+with your own key: set `SIGNING_KEYSTORE` (the keystore file), `SIGNING_PASSWORD` and `SIGNING_KEY_ALIAS`. A build of
+your own on top of a release can take `-PfamilyBuild=1` (2, 3, …): 0.28.0 then becomes 0.28.0.1, newer than the release
+it is built on and older than the next.
 
 `family/tools/emulators.sh` starts three emulators (admin, kid, other parent) and installs the apps.
 `family/tools/ui.sh` taps and types by the text on screen, for driving them from a terminal.

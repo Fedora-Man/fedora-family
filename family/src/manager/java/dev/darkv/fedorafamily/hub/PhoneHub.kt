@@ -60,6 +60,9 @@ class AndroidHost(private val ctx: Context, private val onAttention: (String, St
 class PhoneHub(ctx: Context, adminApp: Boolean, onAttention: (String, String) -> Unit) :
     Hub(AndroidHost(ctx, onAttention), if (adminApp) HubRole.ADMIN else HubRole.PARENT) {
 
+    /** As this build says: empty for a build that hears of releases only from a home hub that carries the apps. */
+    override val releasesApi: String get() = dev.darkv.fedorafamily.BuildConfig.RELEASES_API
+
     /**
      * The connection to the other parent's device, for while the home hub is out of reach. In the parent app it is also
      * how the parent joins with the invite code, at the home hub or the admin's device, and it holds that device's id

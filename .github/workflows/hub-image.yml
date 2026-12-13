@@ -1,11 +1,25 @@
 # Builds the home hub and publishes it as a container image for x86 and ARM computers, so it runs on ZimaOS, Proxmox,
 # Unraid, Synology or any Docker host without building anything there. Runs for every release, or by hand.
+#
+# The image carries the release's Family Kids and Family Parents APKs (taken from the release's files), and the hub
+# hands them out to the family's devices over its own connections. The image goes to this repository owner's
+# packages: ghcr.io/<owner>/fedora-family-hub.
 name: Home hub image
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release whose APKs the image carries (empty for none)
+        required: false
+  workflow_call:
+    inputs:
+      tag:
+        description: Release whose APKs the image carries
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -14,8 +28,12 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.ref }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -24,11 +42,21 @@ jobs:
       - name: Build the hub
         run: ./gradlew --no-configuration-cache :familyhub:installDist
       - name: Gather what the image needs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p image
+          mkdir -p image/apps
           cp -r family/server/build/install/familyhub image/
           cp family/server/Dockerfile image/
-          echo "VERSION=$(grep '^version' family/server/build.gradle.kts | cut -d'"' -f2)" >> "$GITHUB_ENV"
+          if [ -n "$TAG" ]; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'FedoraFamily-*-release.apk' --dir image/apps || true
+            version="${TAG#v}"
+          else
+            version="$(grep '^version' family/server/build.gradle.kts | cut -d'"' -f2)"
+          fi
+          ls -l image/apps
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/fedora-family-hub" >> "$GITHUB_ENV"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -41,5 +69,5 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/fedora-man/fedora-family-hub:${{ env.VERSION }}
-            ghcr.io/fedora-man/fedora-family-hub:latest
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+            ${{ env.IMAGE }}:latest

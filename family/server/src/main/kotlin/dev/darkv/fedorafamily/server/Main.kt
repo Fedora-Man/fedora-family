@@ -3,6 +3,7 @@ package dev.darkv.fedorafamily.server
 import com.sun.net.httpserver.HttpServer
 import dev.darkv.fedorafamily.hub.HubHost
 import dev.darkv.fedorafamily.net.DEFAULT_PORT
+import dev.darkv.fedorafamily.net.RELEASES_API
 import dev.darkv.fedorafamily.net.SERVICE_NAME
 import dev.darkv.fedorafamily.net.SERVICE_TYPE
 import dev.darkv.fedorafamily.net.WS_PORT
@@ -50,7 +51,11 @@ fun main() {
     val fixed = env["HUB_ADDRESS"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
     lateinit var hub: HomeHub
     val host = ServerHost(dir) { fixed.ifEmpty { hub.addresses() } }
-    hub = HomeHub(host, port, internetPort)
+    // The apps this image carries, handed out to the family's devices (HUB_APPS); then GitHub isn't asked. Without
+    // them, RELEASES_API says where to look for releases, and empty means nowhere.
+    val apps = File(env["HUB_APPS"] ?: "/app/apps")
+    val api = env["RELEASES_API"] ?: RELEASES_API
+    hub = HomeHub(host, port, internetPort, apps = apps, api = api)
     hub.start()
     while (hub.port.value == 0) Thread.sleep(50)
     val where = fixed.ifEmpty { hub.addresses() }.joinToString(" or ") { "$it:${hub.port.value}" }

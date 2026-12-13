@@ -386,13 +386,16 @@ class Engine private constructor(private val ctx: Context) {
 
         // Rules only cover what a kid can open by themselves. Pieces of the system that apps bring up stay free.
         fun subject(pkg: String) = pkg !in essential && pkg !in calls && (pkg in launchable || pkg in policy.rules)
+        // Google Play opens while a parent's Play install waits, and while an install waits for the person at the device:
+        // Play Protect's "App scan recommended" belongs to Google Play, and covering it would stop the install.
+        val storeFree = now < playUntil || now < promptUntil
         if (v.locked) {
             device.allowWhileLocked(always.sorted())
-            val confirming = (front in installers && now < promptUntil) || (front == store && now < playUntil)
+            val confirming = (front in installers && now < promptUntil) || (front == store && storeFree)
             if (awake && !confirming && shown.any { it != self && it !in always }) showLock(now, "", split = split)
             blockedNow.value = launchable - always
         } else {
-            val shopping = now < playUntil
+            val shopping = storeFree
             fun stopped(pkg: String) = when {
                 sos && pkg in settingsApps -> false
                 free -> policy.ruleFor(pkg).mode == AppMode.BLOCKED
@@ -867,6 +870,10 @@ class Engine private constructor(private val ctx: Context) {
                 session.fsync(out)
             }
             apk.delete()
+            // Play Protect may stop the install to show "App scan recommended", which belongs to Google Play: keep Google
+            // Play free meanwhile, or the lock screen covers it and the install fails. A device owner keeps Google Play
+            // hidden instead, and its installs go through without that.
+            if (!device.owner) promptUntil = KidClock.now() + 3 * 60_000
             session.commit(sender(c.id))
         } catch (_: Retry) {
             // The connection dropped. The command comes again with the next policy.
