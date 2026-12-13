@@ -235,8 +235,10 @@ class HubClient(
             var unknown = false
             var quick = false
             for ((l, remember) in candidates(c)) {
+                var shook = false
                 try {
                     val j = clientHandshake(l, c.id, mode.first, mode.second, c.name, "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                    shook = true
                     if (!accept(j)) throw WrongHub()
                     found = true
                     first = null
@@ -303,6 +305,8 @@ class HubClient(
                     wrong = true
                     continue
                 } catch (_: Exception) {
+                    // Something answered but never spoke for a hub (a typed address that accepts and hangs up): try the next one.
+                    if (!shook) continue
                     // Dropped. A device waiting for approval reconnects at once to hear the decision.
                     found = true
                     quick = config.value.state == "pending"
