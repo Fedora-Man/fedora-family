@@ -53,6 +53,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.darkv.fedorafamily.model.policyFor
 import dev.darkv.fedorafamily.model.DayState
 import dev.darkv.fedorafamily.model.dayUsed
+import dev.darkv.fedorafamily.model.evaluate
+import dev.darkv.fedorafamily.model.applyGrants
 import dev.darkv.fedorafamily.model.active
 import dev.darkv.fedorafamily.model.kidDay
 import dev.darkv.fedorafamily.model.Alerts
@@ -195,6 +197,14 @@ fun openFor(kid: Kid, now: Long): OpenFor? {
     val code = if (s != null && s.codeUntil > now && s.codeAt >= kid.codesEnd) s.codeUntil else 0L
     val until = maxOf(code, kid.unlockUntil)
     return if (until > now) OpenFor(until, code >= kid.unlockUntil) else null
+}
+
+/** Whether the device's own rules (its hours, time and breaks) lock it now, leaving a parent's open or lock aside. */
+fun rulesLock(f: Family, kid: Kid, now: Long): Boolean {
+    val p = f.policyFor(kid).copy(locked = false, forcedOpen = false)
+    val s = kid.status
+    val day = if (s == null) DayState() else DayState(day = s.day, usedSec = s.usedSec, windowSec = s.windowSec)
+    return evaluate(p, applyGrants(p, day, now), now).locked
 }
 
 fun statusLine(f: Family, kid: Kid): String {
@@ -382,7 +392,7 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
                     val lockedNow = k.locked || k.status?.locked == true
                     OutlinedButton({
                         when {
-                            k.forcedOpen -> act.lock(k, true)
+                            k.forcedOpen -> act.relock(k)
                             open -> act.lockAgain(k)
                             lockedNow -> act.forceOpen(k)
                             else -> act.lock(k, true)

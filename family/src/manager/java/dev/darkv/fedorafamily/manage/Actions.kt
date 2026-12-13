@@ -46,6 +46,20 @@ class Actions(private val c: Controller, private val snack: SnackbarHostState, p
         show("Opened ${kid.name}'s device until you lock it") { c.send(Mutation.ForceOpen(kid.id, false)) }
     }
 
+    /**
+     * Locks a device a parent opened: the open ends and its schedule takes over again, so it opens by itself at its
+     * next hours. Only if its own rules would leave it usable right now does a parent's lock hold it.
+     */
+    fun relock(kid: Kid) {
+        c.send(Mutation.ForceOpen(kid.id, false))
+        val f = c.family.value
+        val ruled = f == null || rulesLock(f, kid, System.currentTimeMillis())
+        if (!ruled) c.send(Mutation.SetLocked(kid.id, true))
+        show(if (ruled) "Locked ${kid.name}'s device · back to its schedule" else "Locked ${kid.name}'s device") {
+            c.send(Mutation.ForceOpen(kid.id, true))
+        }
+    }
+
     /** Ends a parent's open or lock: the device goes back to its own schedule. */
     fun backToSchedule(kid: Kid) {
         if (kid.forcedOpen) c.send(Mutation.ForceOpen(kid.id, false)) else c.send(Mutation.SetLocked(kid.id, false))

@@ -261,7 +261,7 @@ private fun LockPanel(c: Controller, kid: Kid) {
         kid.forcedOpen -> Panel {
             Text("🔓 Open until you lock it", fontWeight = FontWeight.SemiBold)
             Dim("Whatever its hours, time and breaks say")
-            Button({ act.lock(kid, true) }) { Text("Lock the device now") }
+            Button({ act.relock(kid) }) { Text("Lock the device now") }
             OutlinedButton({ act.backToSchedule(kid) }) { Text("Back to its schedule") }
         }
         // Open for a while, by a parent or an emergency code.
