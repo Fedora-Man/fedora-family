@@ -262,7 +262,6 @@ private fun LockPanel(c: Controller, kid: Kid) {
             Text("🔓 Open until you lock it", fontWeight = FontWeight.SemiBold)
             Dim("Whatever its hours, time and breaks say")
             Button({ act.relock(kid) }) { Text("Lock the device now") }
-            OutlinedButton({ act.backToSchedule(kid) }) { Text("Back to its schedule") }
         }
         // Open for a while, by a parent or an emergency code.
         open != null -> Panel {
@@ -270,13 +269,9 @@ private fun LockPanel(c: Controller, kid: Kid) {
             Dim(if (open.byCode) "With an emergency code" else "Unlocked by a parent")
             Button({ act.lockAgain(kid) }) { Text("Lock again") }
         }
-        // Locked by a parent: open it until they lock again, or send it back to its schedule.
-        kid.locked -> Panel {
-            Button({ act.forceOpen(kid) }) { Text("Unlock the device") }
-            OutlinedButton({ act.backToSchedule(kid) }) { Text("Back to its schedule") }
-        }
-        // Locked by its own rules (hours, time, a break): open it until a parent locks it again.
-        kid.status?.locked == true -> Button({ act.forceOpen(kid) }) { Text("Unlock the device") }
+        // Locked by a parent, or by its own rules (hours, time, a break): Unlock ends a parent's lock and sends it back
+        // to its schedule, or, where its rules lock it, opens it until a parent locks it again.
+        kid.locked || kid.status?.locked == true -> Button({ act.unlock(kid) }) { Text("Unlock the device") }
         // Usable now: a parent can lock it.
         else -> OutlinedButton({ act.lock(kid, true) }) { Text("Lock the device now") }
     }

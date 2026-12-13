@@ -40,6 +40,22 @@ class Actions(private val c: Controller, private val snack: SnackbarHostState, p
         show("${kid.name}'s device is back to its usual rules", null)
     }
 
+    /**
+     * Unlocks a locked device. A parent's lock just ends and its schedule takes over again; only when its own rules
+     * (hours, time, a break) would still lock it does it open until a parent locks it again.
+     */
+    fun unlock(kid: Kid) {
+        val f = c.family.value
+        val ruled = f == null || rulesLock(f, kid, System.currentTimeMillis())
+        if (kid.locked && !ruled) {
+            c.send(Mutation.SetLocked(kid.id, false))
+            show("Unlocked ${kid.name}'s device · back to its schedule") { c.send(Mutation.SetLocked(kid.id, true)) }
+        } else if (kid.locked) {
+            c.send(Mutation.ForceOpen(kid.id, true))
+            show("Opened ${kid.name}'s device until you lock it") { c.send(Mutation.SetLocked(kid.id, true)) }
+        } else forceOpen(kid)
+    }
+
     /** Opens the device until a parent locks it again, whatever its hours, time and breaks say. */
     fun forceOpen(kid: Kid) {
         c.send(Mutation.ForceOpen(kid.id, true))
@@ -60,11 +76,6 @@ class Actions(private val c: Controller, private val snack: SnackbarHostState, p
         }
     }
 
-    /** Ends a parent's open or lock: the device goes back to its own schedule. */
-    fun backToSchedule(kid: Kid) {
-        if (kid.forcedOpen) c.send(Mutation.ForceOpen(kid.id, false)) else c.send(Mutation.SetLocked(kid.id, false))
-        show("${kid.name}'s device is back to its schedule", null)
-    }
 
     private fun show(text: String, undo: (() -> Unit)?) {
         scope.launch {

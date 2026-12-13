@@ -394,7 +394,7 @@ private fun Home(c: Controller, f: Family, link: String, note: String, open: (St
                         when {
                             k.forcedOpen -> act.relock(k)
                             open -> act.lockAgain(k)
-                            lockedNow -> act.forceOpen(k)
+                            lockedNow -> act.unlock(k)
                             else -> act.lock(k, true)
                         }
                     }, contentPadding = tight) {
