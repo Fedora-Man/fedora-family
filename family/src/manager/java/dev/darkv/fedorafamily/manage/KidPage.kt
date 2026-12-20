@@ -900,17 +900,6 @@ private fun TalkPanel(c: Controller, kid: Kid) {
     val ready = way == TalkWay.OK && !answering
     Panel {
         Text("🎙️ Talk", fontWeight = FontWeight.SemiBold)
-        Dim(
-            when {
-                problem.isNotEmpty() -> problem
-                answering -> "${kid.name} is answering…"
-                mine -> "${kid.name}'s device is playing what you say. Let go when you're done."
-                way == TalkWay.OK -> "Hold the button and speak: ${kid.name} hears you at once and can hold a button to answer."
-                way == TalkWay.OLD_KID -> "Update Family Kids on ${kid.name}'s device to talk to it."
-                way == TalkWay.OLD_HUB -> "Update the home hub to talk through it."
-                else -> "${kid.name}'s device isn't connected right now."
-            },
-        )
         val color = when {
             mine -> Warn
             ready -> MaterialTheme.colorScheme.primary
@@ -937,6 +926,20 @@ private fun TalkPanel(c: Controller, kid: Kid) {
                 fontWeight = FontWeight.SemiBold, fontSize = 18.sp,
             )
         }
+        // Under the button, and always two lines high: what it says changes while the button is held, and the button
+        // must not move from under the finger, which would end the press.
+        Text(
+            when {
+                problem.isNotEmpty() -> problem
+                answering -> "${kid.name} is answering…"
+                mine -> "${kid.name}'s device is playing what you say. Let go when you're done."
+                way == TalkWay.OK -> "Hold the button and speak: ${kid.name} hears you at once and can hold a button to answer."
+                way == TalkWay.OLD_KID -> "Update Family Kids on ${kid.name}'s device to talk to it."
+                way == TalkWay.OLD_HUB -> "Update the home hub to talk through it."
+                else -> "${kid.name}'s device isn't connected right now."
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, minLines = 2,
+        )
     }
 }
 

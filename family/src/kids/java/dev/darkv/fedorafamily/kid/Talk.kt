@@ -169,16 +169,19 @@ class TalkActivity : ComponentActivity() {
                             Modifier.widthIn(max = 520.dp).padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
-                            Text(if (now.hearing) "📣" else if (now.answering) "🎙️" else "💬", fontSize = 72.sp)
+                            // Everything here keeps its size whatever it says, so the answer button never moves from
+                            // under the kid's finger: that would end the press.
+                            Box(Modifier.height(104.dp), contentAlignment = Alignment.Center) {
+                                Text(if (now.hearing) "📣" else if (now.answering) "🎙️" else "💬", fontSize = 72.sp)
+                            }
                             Text(
                                 when {
                                     now.hearing -> tx("${now.name} is talking", "${now.name} يتحدث")
                                     now.answering -> tx("${now.name} hears you", "${now.name} يسمعك")
                                     else -> tx("${now.name} talked to you", "${now.name} تحدث إليك")
                                 },
-                                fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, minLines = 2,
                             )
-                            if (problem.isNotEmpty()) Text(problem, textAlign = TextAlign.Center)
                             if (mic) {
                                 val ready = !now.hearing
                                 val color = when {
@@ -215,6 +218,7 @@ class TalkActivity : ComponentActivity() {
                                     )
                                 }
                             }
+                            Text(problem, textAlign = TextAlign.Center, minLines = 2)
                             OutlinedButton({ talk.close() }, Modifier.height(56.dp)) { Text(tx("Close", "إغلاق"), fontSize = 20.sp) }
                         }
                     }
