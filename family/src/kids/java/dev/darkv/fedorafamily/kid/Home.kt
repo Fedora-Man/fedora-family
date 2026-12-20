@@ -478,7 +478,7 @@ class HomeActivity : ComponentActivity() {
                     val photo = look.photo
                     if (guest) Box(contentAlignment = Alignment.Center) { Text("👋", fontSize = 46.sp) }
                     else if (photo != null) Image(photo, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
-                    else Box(contentAlignment = Alignment.Center) { Text(Look.BUDDIES[look.buddy], fontSize = 46.sp) }
+                    else Box(contentAlignment = Alignment.Center) { dev.darkv.fedorafamily.ui.Buddy(Look.BUDDIES[look.buddy], 54) }
                 }
                 if (policy != null) Text(mood, Modifier.align(Alignment.BottomEnd), fontSize = 26.sp)
             }
@@ -655,7 +655,7 @@ class HomeActivity : ComponentActivity() {
                                     .border(if (i == buddy) 3.dp else 0.dp, if (i == buddy) Look.COLORS[color] else Color.Transparent, CircleShape)
                                     .clickable { buddy = i; if (look.photo != null) look.setPhoto(null) },
                                 contentAlignment = Alignment.Center,
-                            ) { Text(b, fontSize = 32.sp) }
+                            ) { dev.darkv.fedorafamily.ui.Buddy(b, 38) }
                         }
                     }
                     val photo = look.photo

@@ -133,6 +133,11 @@ class HubController(private val ctx: Context) : Controller {
     override fun pairHome(address: String, code: String) = hub.pairHome(address, code)
     override val kidsRelease = hub.kidsRelease
     override val pushNote: StateFlow<String> = UnifiedPush.status
+    override fun talkWay(kid: String) = hub.talkTo(kid)
+    override fun talk(kid: String) = hub.talk.press(kid)
+    override fun endTalk() = hub.talk.release()
+    override val talkingTo: StateFlow<String> = hub.talk.talkingTo
+    override val hearing: StateFlow<String> = hub.talk.hearing
 
     override fun installApk(kid: String, uri: Uri, label: String) {
         note.value = "Preparing $label…"

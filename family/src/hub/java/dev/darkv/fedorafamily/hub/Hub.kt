@@ -33,6 +33,8 @@ import dev.darkv.fedorafamily.net.ROLE_KID
 import dev.darkv.fedorafamily.net.ROLE_PARENT
 import dev.darkv.fedorafamily.net.ROLE_PENDING
 import dev.darkv.fedorafamily.net.ROLE_REMOVED
+import dev.darkv.fedorafamily.net.TALK_SINCE
+import dev.darkv.fedorafamily.net.VOICE_HOPS
 import dev.darkv.fedorafamily.net.b64
 import dev.darkv.fedorafamily.net.iconParts
 import dev.darkv.fedorafamily.net.inviteKey
@@ -57,6 +59,9 @@ import java.util.concurrent.Executors
 
 private const val MAX_APK = 2L * 1024 * 1024 * 1024
 private val FILE_ID = Regex("[A-Za-z0-9_-]{6,40}")
+
+/** Whether a parent's talking reaches a kid's device: see [Hub.talkTo]. */
+enum class TalkWay { OK, OFFLINE, OLD_KID, OLD_HUB }
 
 /** Which copy of the family a hub is. */
 enum class HubRole { ADMIN, PARENT, HOME }
@@ -292,6 +297,8 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
         val there: MutableSet<String> = ConcurrentHashMap.newKeySet()
         /** The family's copies connected to the other copy, as it last said. */
         @Volatile var online: Set<String> = emptySet()
+        /** The other copy passes on talking ([Msg.Voice]), as it said. */
+        @Volatile var talk = false
 
         fun post(work: () -> Unit) {
             try { out.execute { try { work() } catch (_: Exception) { link.close() } } } catch (_: Exception) {}
@@ -597,6 +604,8 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
             is Msg.CommandResult -> if (state.kid(s.id)?.commands?.any { it.id == m.id } == true)
                 commit(Mutation.KidResult(s.id, m.id, m.ok, m.pkg, m.text.take(200)), name)
             is Msg.FileGet -> if (FILE_ID.matches(m.id)) thread("hub-file") { sendFile(s, m.id) }
+            // A kid answers a parent's device, and nobody else: not the home hub, not another kid.
+            is Msg.Voice -> if (m.to in parentDevices()) passVoice(m.copy(from = s.id, name = name, hops = 0), from = s)
             else -> {}
         }
     }
@@ -619,6 +628,49 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
         } catch (_: Exception) {
             s.link.close()
         }
+    }
+
+    // ---- Talking: push-to-talk between a parent's device and a kid's, passed from hub to hub like the changes are
+
+    /** The parents' devices, which a kid's device may answer. */
+    private fun parentDevices(f: Family = state) = (listOf(f.adminId) + f.parents.map { it.id }).filter { it.isNotEmpty() }.toSet()
+
+    /** Whether kid [id]'s device hears talking: Family Kids [TALK_SINCE] or newer. */
+    private fun kidTalks(id: String) = !newerVersion(TALK_SINCE, soft[id]?.status?.version.orEmpty())
+
+    /** Whether talking can reach kid [id] from here, and if not, why not. */
+    fun talkTo(id: String): TalkWay = when {
+        !kidOnline(id) -> TalkWay.OFFLINE
+        !kidTalks(id) -> TalkWay.OLD_KID
+        sessions.containsKey(id) || peers.any { it.talk && id in it.there } -> TalkWay.OK
+        else -> TalkWay.OLD_HUB
+    }
+
+    /** A piece of what the parent at this device says to kid [kid]; false when it can't reach the kid now. */
+    fun talk(kid: String, talkId: String, seq: Int, audio: String, end: Boolean): Boolean {
+        if (state.kid(kid) == null || (seq == 0 && talkTo(kid) != TalkWay.OK)) return false
+        return passVoice(Msg.Voice(talkId, kid, selfId, myName, seq, audio, end), from = null)
+    }
+
+    /** Talking for the parent at this device, from a kid's device. */
+    protected open fun heardVoice(m: Msg.Voice) {}
+
+    /**
+     * Passes talking on towards [Msg.Voice.to]: this device's parent, a kid's device connected here, or the copy that
+     * has it connected; never back to where it came [from]. Only to copies and kids' devices that understand it.
+     */
+    private fun passVoice(m: Msg.Voice, from: Session?): Boolean {
+        if (m.to == selfId) { heardVoice(m); return true }
+        sessions[m.to]?.let { k ->
+            if (k === from || !kidTalks(m.to)) return false
+            k.post { k.link.send(m) }
+            return true
+        }
+        val p = peers.firstOrNull { it !== from && it.talk && it.id == m.to }
+            ?: peers.firstOrNull { it !== from && it.talk && (m.to in it.there || m.to in it.online) }
+            ?: return false
+        p.post { p.link.send(m) }
+        return true
     }
 
     // ---- The family's other copies
@@ -676,7 +728,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
     private fun peersChanged() {
         val ids = peers.map { it.id }.filter { it.isNotEmpty() }.distinct()
         val r = kidsRelease.value
-        for (p in peers) p.post { p.link.send(Msg.Online(ids - p.id, r)) }
+        for (p in peers) p.post { p.link.send(Msg.Online(ids - p.id, r, talk = true)) }
         refresh()
     }
 
@@ -759,6 +811,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
             }
             is Msg.Online -> {
                 s.online = m.ids.toSet()
+                s.talk = m.talk
                 refresh()
                 if (m.kids != null) thread("hub-release") { learnRelease(m.kids) }
             }
@@ -779,6 +832,7 @@ abstract class Hub(protected val host: HubHost, val role: HubRole, private val t
                 refresh()
             }
             is Msg.Icons -> addIcons(m.icons, m.at, from = s)
+            is Msg.Voice -> if (m.hops < VOICE_HOPS) passVoice(m.copy(hops = m.hops + 1), from = s)
             is Msg.Files -> {
                 val wanted = state.kids.flatMap { it.commands }.map { it.fileId }.filter { it.isNotEmpty() }.toSet()
                 for (id in files()) if (id in wanted && id !in m.have && s.sending.add(id)) thread("hub-file") {

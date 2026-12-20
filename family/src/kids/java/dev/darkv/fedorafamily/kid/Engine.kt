@@ -637,6 +637,7 @@ class Engine private constructor(private val ctx: Context) {
                 val icons = m.pkgs.mapNotNull { pkg -> device.iconPng(pkg)?.let { pkg to b64(it) } }.filter { it.second.length <= ICON_MAX }.toMap()
                 for (part in iconParts(icons)) if (!client.send(Msg.Icons(part))) break
             }, "kid-icons").apply { isDaemon = true; start() }
+            is Msg.Voice -> talk.heard(m)
             is Msg.FileBegin -> {
                 download?.close()
                 download = File(ctx.cacheDir, "incoming.apk").outputStream().buffered()
@@ -670,6 +671,9 @@ class Engine private constructor(private val ctx: Context) {
 
     /** Rings the device when a parent looks for it. */
     val ringer = Ringer(ctx)
+
+    /** A parent talking to the device, and the kid answering. */
+    val talk = KidTalk(ctx) { client.send(it) }
 
     fun askTime(minutes: Int, reason: String = "") {
         asked.value = if (client.send(Msg.AskTime(minutes, reason))) tx("Asked. Waiting for a parent… 👀", "تم الطلب. ننتظر أحد الوالدين… 👀")

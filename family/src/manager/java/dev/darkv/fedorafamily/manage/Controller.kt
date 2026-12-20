@@ -1,6 +1,7 @@
 package dev.darkv.fedorafamily.manage
 
 import android.net.Uri
+import dev.darkv.fedorafamily.hub.TalkWay
 import dev.darkv.fedorafamily.model.Family
 import dev.darkv.fedorafamily.model.Mutation
 import dev.darkv.fedorafamily.net.AppRelease
@@ -29,4 +30,15 @@ interface Controller {
     val kidsRelease: StateFlow<AppRelease?>
     /** How this phone hears about kids' requests away from home, when there is something to say; "" otherwise. */
     val pushNote: StateFlow<String> get() = kotlinx.coroutines.flow.MutableStateFlow("")
+
+    /** Whether talking reaches kid [kid]'s device now, and if not, why not. */
+    fun talkWay(kid: String): TalkWay = TalkWay.OFFLINE
+    /** The talk button for [kid] is held: false when the microphone can't be used. */
+    fun talk(kid: String): Boolean = false
+    /** The talk button was let go. */
+    fun endTalk() {}
+    /** The kid the parent is talking to now, or "". */
+    val talkingTo: StateFlow<String> get() = kotlinx.coroutines.flow.MutableStateFlow("")
+    /** The kid whose answer plays now, or "". */
+    val hearing: StateFlow<String> get() = kotlinx.coroutines.flow.MutableStateFlow("")
 }

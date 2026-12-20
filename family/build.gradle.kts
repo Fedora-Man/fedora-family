@@ -12,8 +12,8 @@ android {
         applicationId = "dev.darkv.fedorafamily"
         minSdk = 26
         targetSdk = 36
-        versionCode = 63
-        versionName = "0.28.3"
+        versionCode = 65
+        versionName = "0.29.0"
     }
 
     // One code base, two apps: Family Parents for both parents (whoever starts the family is its admin) and Family Kids.

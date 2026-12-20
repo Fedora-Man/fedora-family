@@ -106,6 +106,12 @@ import dev.darkv.fedorafamily.ui.DAYS
 import dev.darkv.fedorafamily.ui.weekOrder
 import dev.darkv.fedorafamily.ui.daysText
 import dev.darkv.fedorafamily.ui.Dim
+import dev.darkv.fedorafamily.hub.TalkWay
+import dev.darkv.fedorafamily.talk.canRecord
+import dev.darkv.fedorafamily.talk.mayRecord
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import dev.darkv.fedorafamily.ui.Initial
 import dev.darkv.fedorafamily.ui.Panel
 import dev.darkv.fedorafamily.ui.SectionTitle
@@ -214,6 +220,7 @@ private fun TodayTab(c: Controller, f: Family, kid: Kid) {
         }
         item { LockPanel(c, kid) }
         item { UnlockPanel(c, kid) }
+        if (kid.secret.isNotEmpty()) item { TalkPanel(c, kid) }
         if (kid.secret.isNotEmpty()) item { RingPanel(c, kid) }
         if (!kid.guest.on) item { AskingPanel(c, listOf(kid), forAll = false) }
 
@@ -874,6 +881,65 @@ fun FamilyAppsPage(c: Controller, f: Family, onBack: () -> Unit) {
  * Airplane mode or Wi-Fi off would keep a parent's lock from reaching the device, so by default it locks then. For a
  * trip, a parent allows it offline for a while, or for good.
  */
+/**
+ * Talking to the kid's device like a walkie-talkie: it plays there while the parent holds the button, and the kid can
+ * hold a button there to answer for a minute after. It reaches the device only while it is connected.
+ */
+@Composable
+private fun TalkPanel(c: Controller, kid: Kid) {
+    val ctx = LocalContext.current
+    val way = c.talkWay(kid.id)
+    val talking by c.talkingTo.collectAsStateWithLifecycle()
+    val hearing by c.hearing.collectAsStateWithLifecycle()
+    var problem by remember { mutableStateOf("") }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        problem = if (ok) "" else "Talking needs the microphone. Allow it for Family Parents in Android's settings."
+    }
+    val mine = talking == kid.id
+    val answering = hearing == kid.id
+    val ready = way == TalkWay.OK && !answering
+    Panel {
+        Text("🎙️ Talk", fontWeight = FontWeight.SemiBold)
+        Dim(
+            when {
+                problem.isNotEmpty() -> problem
+                answering -> "${kid.name} is answering…"
+                mine -> "${kid.name}'s device is playing what you say. Let go when you're done."
+                way == TalkWay.OK -> "Hold the button and speak: ${kid.name} hears you at once and can hold a button to answer."
+                way == TalkWay.OLD_KID -> "Update Family Kids on ${kid.name}'s device to talk to it."
+                way == TalkWay.OLD_HUB -> "Update the home hub to talk through it."
+                else -> "${kid.name}'s device isn't connected right now."
+            },
+        )
+        val color = when {
+            mine -> Warn
+            ready -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        }
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(32.dp)).background(color)
+                .pointerInput(ready, kid.id) {
+                    if (!ready) return@pointerInput
+                    detectTapGestures(onPress = {
+                        val started = when {
+                            !canRecord(ctx) -> { problem = "This phone has no microphone."; false }
+                            !mayRecord(ctx) -> { ask.launch(android.Manifest.permission.RECORD_AUDIO); false }
+                            else -> c.talk(kid.id).also { problem = if (it) "" else "The microphone is busy. Try again in a moment." }
+                        }
+                        try { tryAwaitRelease() } finally { if (started) c.endTalk() }
+                    })
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                if (mine) "Talking… let go to stop" else if (answering) "Listening…" else "Hold to talk",
+                color = if (ready || mine) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold, fontSize = 18.sp,
+            )
+        }
+    }
+}
+
 /** Rings the kid's device to find it, at a volume the parent picks. It reaches the device only while it is in touch. */
 @Composable
 private fun RingPanel(c: Controller, kid: Kid) {

@@ -333,7 +333,8 @@ class Device(private val ctx: Context) {
             if (on) dpm.addPersistentPreferredActivity(admin, homeFilter, home) else dpm.clearPackagePersistentPreferredActivities(admin, self)
         } catch (_: Exception) {
         }
-        if (on) for (p in listOf("android.permission.POST_NOTIFICATIONS", "android.permission.BLUETOOTH_CONNECT")) try {
+        // The microphone is only on while the kid holds the button to answer a parent.
+        if (on) for (p in listOf("android.permission.POST_NOTIFICATIONS", "android.permission.BLUETOOTH_CONNECT", "android.permission.RECORD_AUDIO")) try {
             dpm.setPermissionGrantState(admin, self, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
         } catch (_: Exception) {
         }

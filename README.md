@@ -94,7 +94,7 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
 
 | Tab | What's there |
 | --- | --- |
-| **Today** | Time used, bonus time (+15 min, +30 min, +1 h), **Lock the device now**, **Open outside its hours**, the **Emergency code**, **Ring device**, **Asking for more time** on or off, most-used apps and the activity log |
+| **Today** | Time used, bonus time (+15 min, +30 min, +1 h), **Lock the device now**, **Open outside its hours**, the **Emergency code**, **Talk**, **Ring device**, **Asking for more time** on or off, most-used apps and the activity log |
 | **Time** | Opening hours and daily screen time for each day of the week, **Learn first**, and **Breaks**; a kid's own settings win over the ones for all kids |
 | **Apps** | Allow or block each app, with filters (All, Allowed, Blocked, Asked for), a daily limit per app, its shelf on the kid's home screen, **Allow all Learn apps**, and **Essential apps** |
 | **Install** | Send an app from Google Play (or an APK) to the kid's device, and see what is waiting there |
@@ -166,6 +166,14 @@ If Android says **"App was denied access"** or **"Restricted setting"** when you
 - **Ring device.** On the kid's **Today** tab, **Ring device** plays an alarm on the kid's device for up to 2 minutes,
   also on silent, at the volume you pick (75% unless you change it), with a big **Stop ringing** button on its screen.
   It reaches the device only while it's in touch.
+- **Talk.** Like a walkie-talkie: on the kid's **Today** tab, hold **Hold to talk** and speak. The kid's device plays
+  it as you speak, over whatever is open (a video pauses, and the volume goes up if it's almost off), and shows who
+  is talking. For a minute after, the kid can hold **Hold to answer** there, and the answer plays on your phone; one
+  way at a time, up to a minute per press. A kid can only answer the parent who spoke, never start talking or reach
+  another kid. It works wherever the kid's device is connected to the family: at home, over Bluetooth, or away from
+  home through the home hub's internet address. Both apps ask for the microphone the first time; on a device-owner
+  kid's device it's allowed already. The microphone is on only while a button is held. Talking needs Family Kids
+  0.29.0 and, if you have one, a home hub 0.29.0 or newer; the button says which one to update.
 - **Bonus time** is for today only. Given after closing time, it opens the device for that long from now.
 - **Tasks to earn time.** Set tasks for all kids, such as "Tidy my room" for 20 minutes. A kid taps **I did it!**,
   you say yes or not yet, and a yes gives the minutes.
@@ -489,3 +497,6 @@ The kids' pictures and breaks need the home hub updated to 0.10.1 or newer, if y
 ## License
 
 GPL-3.0. See [LICENSE](LICENSE).
+
+The buddy pictures are from [Noto Emoji](https://github.com/googlefonts/noto-emoji) by Google, under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).

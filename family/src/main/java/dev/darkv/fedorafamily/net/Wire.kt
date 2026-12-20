@@ -177,7 +177,11 @@ sealed class Msg {
      * [kids] is the newest Family Kids release the sender knows of.
      */
     @Serializable @SerialName("online")
-    data class Online(val ids: List<String>, val kids: AppRelease? = null) : Msg()
+    data class Online(
+        val ids: List<String>, val kids: AppRelease? = null,
+        /** The sender passes on [Voice]: false from hubs before 0.29.0, which would hang up on one. */
+        val talk: Boolean = false,
+    ) : Msg()
     @Serializable @SerialName("ops")
     data class Ops(val ops: List<Op>, val clock: Long) : Msg()
     /** The whole family, for a device that has just joined. */
@@ -229,6 +233,18 @@ sealed class Msg {
     /** The hub asks a kid's device for the icons it doesn't have yet. */
     @Serializable @SerialName("wantIcons")
     data class WantIcons(val pkgs: List<String>) : Msg()
+
+    /**
+     * Push-to-talk, like a walkie-talkie: a piece of what a parent says to a kid's device [to], or a kid answers to the
+     * parent's device that spoke. One press of the button is one [talk], its pieces numbered by [seq], the last with
+     * [end]. [audio] is [VOICE_PACKET] samples of ADPCM (see Voice.kt) in base64. The hubs pass it on towards [to]; [from]
+     * and [name] are the speaker's device and name, which a hub sets itself for a kid's device.
+     */
+    @Serializable @SerialName("voice")
+    data class Voice(
+        val talk: String, val to: String, val from: String = "", val name: String = "", val seq: Int = 0,
+        val audio: String = "", val end: Boolean = false, val hops: Int = 0,
+    ) : Msg()
 
     // Files travel as FileBegin, binary chunks, FileEnd. One file at a time in each direction.
     @Serializable @SerialName("fileGet")
@@ -402,10 +418,14 @@ class Link(
         return body[0].toInt() to body.copyOfRange(1, body.size)
     }
 
+    /**
+     * The next frame. A message this version doesn't know, from a newer device, comes back as an empty frame rather
+     * than ending the connection: frames are authenticated, so it can only be from the family.
+     */
     fun read(): Frame {
         val (kind, data) = readRaw()
         return if (kind == 1) Frame(null, data)
-        else Frame(try { json.decodeFromString(Msg.serializer(), String(data)) } catch (e: Exception) { throw IOException("Bad message", e) }, null)
+        else Frame(try { json.decodeFromString(Msg.serializer(), String(data)) } catch (_: Exception) { null }, null)
     }
 
     override fun close() {

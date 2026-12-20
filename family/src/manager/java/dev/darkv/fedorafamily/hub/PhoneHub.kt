@@ -11,6 +11,7 @@ import dev.darkv.fedorafamily.model.Mutation
 import dev.darkv.fedorafamily.net.BT_UUID
 import dev.darkv.fedorafamily.net.HubClient
 import dev.darkv.fedorafamily.net.Link
+import dev.darkv.fedorafamily.net.Msg
 import dev.darkv.fedorafamily.net.SERVICE_NAME
 import dev.darkv.fedorafamily.net.SERVICE_TYPE
 import dev.darkv.fedorafamily.net.canUseBluetooth
@@ -86,6 +87,11 @@ class PhoneHub(ctx: Context, adminApp: Boolean, onAttention: (String, String) ->
         internet = { state.home?.url.orEmpty() },
         internetNow = ::internetNow,
     )
+
+    /** Talking to the kids' devices, and hearing them answer. */
+    val talk = ParentTalk(ctx, this) { name -> if (!inFront) onAttention("$name is answering", "Open Family Parents to answer back.") }
+
+    override fun heardVoice(m: Msg.Voice) = talk.heard(m)
 
     /** The app is on screen: it connects over the internet whatever the family's way of waking phones is. */
     @Volatile var inFront = false

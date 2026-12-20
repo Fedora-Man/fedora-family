@@ -104,6 +104,29 @@ fun Initial(name: String, size: Int = 40, color: Color? = null) {
 }
 
 /**
+ * The buddies, drawn as Google's Noto emoji bundled with the app (Apache 2.0), so a buddy looks the same on every
+ * maker's tablet and in the parents' app; a phone's own emoji font draws them differently.
+ */
+private val BUDDY_IMAGES = mapOf(
+    "🦊" to dev.darkv.fedorafamily.R.drawable.buddy_1f98a, "🐼" to dev.darkv.fedorafamily.R.drawable.buddy_1f43c,
+    "🦁" to dev.darkv.fedorafamily.R.drawable.buddy_1f981, "🐸" to dev.darkv.fedorafamily.R.drawable.buddy_1f438,
+    "🐙" to dev.darkv.fedorafamily.R.drawable.buddy_1f419, "🦄" to dev.darkv.fedorafamily.R.drawable.buddy_1f984,
+    "🐯" to dev.darkv.fedorafamily.R.drawable.buddy_1f42f, "🐨" to dev.darkv.fedorafamily.R.drawable.buddy_1f428,
+    "🐰" to dev.darkv.fedorafamily.R.drawable.buddy_1f430, "🐧" to dev.darkv.fedorafamily.R.drawable.buddy_1f427,
+    "🦖" to dev.darkv.fedorafamily.R.drawable.buddy_1f996, "🐳" to dev.darkv.fedorafamily.R.drawable.buddy_1f433,
+    "🤖" to dev.darkv.fedorafamily.R.drawable.buddy_1f916, "👽" to dev.darkv.fedorafamily.R.drawable.buddy_1f47d,
+    "🐶" to dev.darkv.fedorafamily.R.drawable.buddy_1f436, "🐱" to dev.darkv.fedorafamily.R.drawable.buddy_1f431,
+)
+
+/** A buddy [size] across: its bundled picture, or the emoji itself for one the app doesn't have a picture of. */
+@Composable
+fun Buddy(emoji: String, size: Int) {
+    val id = BUDDY_IMAGES[emoji]
+    if (id != null) androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(id), null, Modifier.size(size.dp))
+    else Text(emoji, fontSize = (size * 0.85f).sp)
+}
+
+/**
  * A kid's picture, as their device sent it: the photo they picked, or their buddy on their color. The first letter of
  * their name until the device has sent one.
  */
@@ -126,7 +149,7 @@ fun KidPicture(name: String, picture: String?, size: Int = 40) {
             Box(
                 Modifier.size(size.dp).clip(CircleShape).background(c.copy(alpha = 0.25f)).border(2.dp, c, CircleShape).clearAndSetSemantics {},
                 contentAlignment = Alignment.Center,
-            ) { Text(buddy[1], fontSize = (size * 0.55f).sp) }
+            ) { Buddy(buddy[1], (size * 0.64f).toInt()) }
         }
         else -> Initial(name, size)
     }
